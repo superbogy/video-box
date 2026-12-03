@@ -1,0 +1,4 @@
+add_executable(videobox_smoke_test smoke_test.cpp)
+target_link_libraries(videobox_smoke_test PRIVATE videobox_core)
+
+add_test(NAME videobox_smoke_test COMMAND videobox_smoke_test)

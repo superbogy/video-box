@@ -1,0 +1,65 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "videobox: probe",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/videobox",
+      "args": ["probe", "${input:mediaFile}"],
+      "cwd": "${workspaceFolder}",
+      "stopOnEntry": false,
+      "terminal": "integrated"
+    },
+    {
+      "name": "videobox: faststart",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/videobox",
+      "args": ["faststart", "${input:mediaFile}", "${input:faststartOutput}"],
+      "cwd": "${workspaceFolder}",
+      "stopOnEntry": false,
+      "terminal": "integrated"
+    },
+    {
+      "name": "videobox: cover",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/videobox",
+      "args": ["cover", "${input:mediaFile}", "--out", "${input:coverOutput}"],
+      "cwd": "${workspaceFolder}",
+      "stopOnEntry": false,
+      "terminal": "integrated"
+    },
+    {
+      "name": "videobox: 自定义参数",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/videobox",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "stopOnEntry": false,
+      "terminal": "integrated"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "mediaFile",
+      "type": "promptString",
+      "description": "输入视频文件路径",
+      "default": "/tmp/vbtest/normal.mp4"
+    },
+    {
+      "id": "faststartOutput",
+      "type": "promptString",
+      "description": "faststart 输出文件路径",
+      "default": "/tmp/vbtest/debug_fast.mp4"
+    },
+    {
+      "id": "coverOutput",
+      "type": "promptString",
+      "description": "封面输出文件路径",
+      "default": "/tmp/vbtest/debug_cover.jpg"
+    }
+  ]
+}

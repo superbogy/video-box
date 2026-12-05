@@ -1,0 +1,159 @@
+export interface MoovInfo {
+  mvhd?: MvhdInfo;
+  tracks: TrakInfo[];
+  mvex?: MvexInfo;
+}
+
+export interface MvhdInfo {
+  version: number;
+  creationTime: number;
+  modificationTime: number;
+  timescale: number;
+  duration: number;
+  durationSeconds: number;
+  rate: number;
+  volume: number;
+  nextTrackId: number;
+  matrix: number[];
+}
+
+interface TkhdInfo {
+  version: number;
+  flags: number;
+  creationTime: bigint;
+  modificationTime: bigint;
+  trackId: number;
+  duration: bigint;
+  layer: number;
+  alternateGroup: number;
+  volume: number;
+  matrix: number[];
+  width: number;
+  height: number;
+  enabled: boolean;
+  inMovie: boolean;
+  inPreview: boolean;
+}
+
+export interface TrakInfo {
+  tkhd?: TkhdInfo;
+  elst?: ElstEntry[];
+  mdhd?: MdhdInfo;
+  hdlr?: HdlrInfo;
+  sampleEntries: SampleEntryInfo[];
+  stts?: SttsEntry[];
+  stsc?: StscEntry[];
+  stsz?: StszInfo;
+  stco?: number[];
+  co64?: number[];
+  stss?: number[];
+}
+
+export interface ElstEntry {
+  segmentDuration: number;
+  mediaTime: number;
+  mediaRateInteger: number;
+  mediaRateFraction: number;
+}
+
+export interface MdhdInfo {
+  version: number;
+  creationTime: number;
+  modificationTime: number;
+  timescale: number;
+  duration: number;
+  durationSeconds: number;
+  language: string;
+}
+
+export interface HdlrInfo {
+  handlerType: string;
+  name: string;
+}
+
+export interface SampleEntryInfo {
+  format: string;
+  dataReferenceIndex: number;
+  width?: number;
+  height?: number;
+  channelCount?: number;
+  sampleSize?: number;
+  sampleRate?: number;
+  /** 视频编码配置子 box（avcC/hvcC/vpcC/av1C）的原始数据 */
+  codecConfig?: { type: string; data: Uint8Array };
+}
+
+export interface SttsEntry {
+  sampleCount: number;
+  sampleDelta: number;
+}
+export interface StscEntry {
+  firstChunk: number;
+  samplesPerChunk: number;
+  sampleDescriptionIndex: number;
+}
+
+export interface StszInfo {
+  sampleSize: number; // 0 表示变长，需读 entrySizes
+  sampleCount: number;
+  entrySizes?: number[];
+}
+
+export interface MvexInfo {
+  trex: TrexInfo[];
+}
+export interface TrexInfo {
+  trackId: number;
+  defaultSampleDescriptionIndex: number;
+  defaultSampleDuration: number;
+  defaultSampleSize: number;
+  defaultSampleFlags: number;
+}
+
+export interface BoxHeader {
+  size: number;
+  type: string;
+  /** 头部长度：8 或 16（size==1 时） */
+  headerSize: number;
+  /** 该 Box 在父 buffer 中的起始偏移 */
+  start: number;
+  /** 数据区起始偏移 = start + headerSize */
+  dataStart: number;
+  /** 数据区长度 = size - headerSize */
+  dataSize: number;
+  /** 若为 uuid box，则为其扩展类型 */
+  usertype?: Uint8Array;
+}
+
+export interface MP4Box {
+  type: string;
+  size: number;
+  offset: number;
+  headerSize: number;
+  dataOffset: number;
+  endOffset: number;
+  data: Uint8Array;
+  children?: MP4Box[];
+}
+
+export interface Mp4Meta {
+  size: number;
+  brand?: string;
+  movieTimescale?: number;
+  movieDuration?: number;
+  movieDurationSec?: number;
+  tracks: TrackMeta[];
+}
+export interface TrackMeta {
+  type: 'video' | 'audio' | 'other';
+  handlerType: string;
+  timescale: number;
+  duration: number; // 以 timescale 为单位
+  durationSec: number;
+  width?: number; // 像素
+  height?: number;
+}
+
+export interface BoxNode extends BoxHeader {
+  children?: BoxNode[];
+}

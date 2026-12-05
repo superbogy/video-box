@@ -341,9 +341,9 @@ Status ProbeMedia(const std::filesystem::path& input, MediaInfo& info) {
     return Status::Error(ErrorCode::kParseError, "无法解析 MP4 顶层盒子结构");
   }
 
-  const mp4::StreamBox* moov = nullptr;
-  const mp4::StreamBox* mdat = nullptr;
-  const mp4::StreamBox* ftyp = nullptr;
+  const mp4::StreamBox *moov = nullptr;
+  const mp4::StreamBox *mdat = nullptr;
+  const mp4::StreamBox *ftyp = nullptr;
   for (const auto& box : boxes) {
     if (box.type == mp4::FourCC('m', 'o', 'o', 'v') && moov == nullptr) {
       moov = &box;

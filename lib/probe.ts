@@ -1,13 +1,5 @@
-import {
-  BoxHeader,
-  BoxNode,
-  Mp4Meta,
-  MvexInfo,
-  MvhdInfo,
-  TrackMeta,
-  TrakInfo,
-} from './types.js';
-import { CONTAINER_BOXES, DEFAULT_BOX_HEADER_SIZE } from './constants';
+import { BoxHeader, BoxNode, Mp4Meta, MvhdInfo, TkhdInfo } from './types.js';
+import { CONTAINER_BOXES, DEFAULT_BOX_HEADER_SIZE } from './constants.js';
 
 import Stream from 'node:stream';
 import fs from 'node:fs/promises';
@@ -64,7 +56,7 @@ export const readBoxHeader = (
   if (offset + 8 > dataView.byteLength) {
     throw new Error(`偏移量 ${offset} 超出文件范围 ${dataView.byteLength}`);
   }
-  const size = dataView.getInt32(offset, false);
+  const size = dataView.getUint32(offset, false);
   const type = String.fromCharCode(
     dataView.getUint8(offset + 4),
     dataView.getUint8(offset + 5),
@@ -76,7 +68,7 @@ export const readBoxHeader = (
   const dataStart = start + headerSize;
   const dataSize = size - headerSize;
   const header: BoxHeader = {
-    size: dataView.byteLength - offset - 8,
+    size,
     type: type.toString(),
     headerSize,
     start,
@@ -102,7 +94,7 @@ export const readBoxHeader = (
   } else if (size === 0) {
     return {
       ...header,
-      size: dataView.byteLength - offset - 8,
+      size: dataView.byteLength - offset,
     };
   }
   if (size < DEFAULT_BOX_HEADER_SIZE) {
@@ -120,6 +112,7 @@ export const readBoxHeader = (
     );
     return {
       ...header,
+      size,
       usertype,
       headerSize: headerSize + 16,
     };
@@ -161,6 +154,7 @@ const getBoxHeaders = (
   let pos = start;
   while (pos + 8 <= end) {
     const header = readBoxHeader(dataView, pos);
+    console.log('header@', pos, header, pos);
     boxHeaders.push(header);
     pos += Number(header.size);
   }
@@ -184,6 +178,17 @@ export function buildBoxTree(
 export const parseMoov = (dataView: DataView, moovBox: BoxHeader) => {
   // mvhd
   const mvhdBox = findChild(dataView, moovBox, 'mvhd');
+  console.log('parseMoov@mvhdBox', mvhdBox);
+  if (mvhdBox) {
+    const mvhd = parseMvhd(dataView, mvhdBox);
+    console.log('mvhd', mvhd);
+  }
+  const trackBoxes = findChildren(dataView, moovBox, 'trak');
+  console.log('trackBoxes', trackBoxes);
+  for (const trakBox of trackBoxes) {
+    const trak = parseTrak(dataView, trakBox);
+    console.log('trak====>', trak);
+  }
 };
 
 export const probeFile = async (file: string) => {
@@ -194,7 +199,8 @@ export const probeFile = async (file: string) => {
     tracks: [],
   };
   let offset = 0;
-  const boxes = getBoxHeaders(dataView, offset, dataView.byteLength);
+  const boxes = getBoxHeaders(dataView, 0, dataView.byteLength);
+  console.log('boxesss', boxes);
   const ftypBox = boxes.find((b) => b.type === 'ftyp');
   if (ftypBox) {
     const brand = parseFtyp(dataView, ftypBox);
@@ -265,7 +271,12 @@ export const parseMvhd = (dataView: DataView, box: BoxHeader): MvhdInfo => {
   if (version !== 0 && version !== 1) {
     throw new Error(`Unsupported mvhd version: ${version}`);
   }
-  let pos = box.dataStart + 4; // version(1)+flags(3)
+  let pos = box.dataStart;
+  const flags =
+    (dataView.getUint8(box.dataStart + 1) << 16) |
+    (dataView.getUint8(box.dataStart + 2) << 8) |
+    dataView.getUint8(box.dataStart + 3);
+  pos += 4; // version(1)+flags(3)
   if (version === 1) {
     const creationTime = readUint64(dataView, pos);
     pos += 8;
@@ -277,10 +288,11 @@ export const parseMvhd = (dataView: DataView, box: BoxHeader): MvhdInfo => {
     const common = parseMvhdCommon(dataView, pos);
     return {
       version,
-      creationTime,
-      modificationTime,
+      ctime: creationTime,
+      mtime: modificationTime,
       timescale,
       duration,
+      flags,
       durationSeconds: timescale ? duration / timescale : 0,
       ...common,
     };
@@ -298,8 +310,9 @@ export const parseMvhd = (dataView: DataView, box: BoxHeader): MvhdInfo => {
   const common = parseMvhdCommon(dataView, pos);
   return {
     version,
-    creationTime,
-    modificationTime,
+    flags,
+    ctime: creationTime,
+    mtime: modificationTime,
     timescale,
     duration,
     durationSeconds: timescale ? duration / timescale : 0,
@@ -346,6 +359,10 @@ export const parseTrak = (dataView: DataView, box: BoxHeader) => {
   if (version !== 0 && version !== 1) {
     throw new Error(`Unsupported trak version: ${version}`);
   }
+  const flags =
+    (dataView.getUint8(pos + 1) << 16) |
+    (dataView.getUint8(pos + 2) << 8) |
+    dataView.getUint8(pos + 3);
   // version(1)+flags(3)
   pos += 4;
   if (version === 1) {
@@ -367,6 +384,7 @@ export const parseTrak = (dataView: DataView, box: BoxHeader) => {
       duration,
       ctime,
       mtime,
+      flags,
       ...common,
     };
   } else {
@@ -386,9 +404,77 @@ export const parseTrak = (dataView: DataView, box: BoxHeader) => {
       duration,
       ctime,
       mtime,
+      flags,
       ...common,
     };
   }
+};
+
+export const parseTkhd = (dataView: DataView, box: BoxHeader) => {
+  let pos = box.dataStart;
+  const version = dataView.getUint8(pos);
+  const flags =
+    (dataView.getUint8(pos + 1) << 16) |
+    (dataView.getUint8(pos + 2) << 8) |
+    dataView.getUint8(pos + 3);
+  pos += 4; // version(1)+flags(3)
+  const tkhdInfo: Partial<TkhdInfo> = {
+    version,
+    flags,
+    ctime: undefined,
+    mtime: undefined,
+    trackId: undefined,
+  };
+  if (version === 1) {
+    tkhdInfo.ctime = readUint64(dataView, pos);
+    pos += 8;
+    tkhdInfo.mtime = readUint64(dataView, pos);
+    pos += 8;
+    tkhdInfo.trackId = dataView.getUint32(pos, false);
+    pos += 4;
+    pos += 4; // reserved
+    tkhdInfo.duration = readUint64(dataView, pos);
+    pos += 8;
+  } else {
+    tkhdInfo.ctime = dataView.getUint32(pos, false);
+    pos += 4;
+    tkhdInfo.mtime = dataView.getUint32(pos);
+    pos += 4;
+    tkhdInfo.trackId = dataView.getUint32(pos, false);
+    pos += 4;
+    pos += 4; // reserved
+    tkhdInfo.duration = dataView.getUint32(pos, false);
+    pos += 4;
+  }
+  pos += 4; // reserved
+  const layer = dataView.getInt16(pos, false);
+  pos += 2;
+  const alternateGroup = dataView.getInt16(pos, false);
+  pos += 2;
+  const volume = dataView.getInt16(pos, false) / 256;
+  pos += 2;
+  pos += 2; // reserved
+  const matrix: number[] = [];
+  for (let i = 0; i < 9; i++) {
+    const value = dataView.getInt32(pos);
+    pos += 4;
+    matrix.push(i === 8 ? value / 1073741824 : value / 65536);
+  }
+
+  const width = dataView.getUint32(pos, false) / 65536;
+  pos += 4;
+  const height = dataView.getUint32(pos, false) / 65536;
+
+  return {
+    ...tkhdInfo,
+    version,
+    layer,
+    alternateGroup,
+    volume,
+    matrix,
+    width,
+    height,
+  };
 };
 export const parseMdat = (
   dataView: DataView,
@@ -414,7 +500,59 @@ export const parseTurn = (
 ) => {};
 
 export const probeStream = (stream: Stream.Readable) => {};
+/** 解析 buffer 中 [start, end) 范围内的所有同级 Box 头部 */
+// export function parseBoxHeaders(
+//   view: DataView,
+//   start: number,
+//   end: number,
+// ): BoxHeader[] {
+//   const boxes: BoxHeader[] = [];
+//   let pos = start;
 
+//   while (pos + 8 <= end) {
+//     let size = view.getUint32(pos, false);
+//     console.log('sssssize', size, pos, end);
+//     const type = readFourCharCode(view, pos + 4);
+//     let headerSize = 8;
+//     let usertype: Uint8Array | undefined;
+
+//     if (size === 1) {
+//       // 64 位扩展长度
+//       if (pos + 16 > end) break;
+//       size = readUint64(view, pos + 8);
+//       headerSize = 16;
+//     } else if (size === 0) {
+//       // size==0 表示延伸到文件/父容器末尾
+//       size = end - pos;
+//     }
+
+//     if (type === 'uuid') {
+//       // uuid box：4 字节 type 后跟 16 字节 usertype
+//       if (pos + headerSize + 16 > end) break;
+//       usertype = new Uint8Array(
+//         view.buffer,
+//         view.byteOffset + pos + headerSize,
+//         16,
+//       );
+//       headerSize += 16;
+//     }
+
+//     if (size < headerSize || pos + size > end) break; // 防御性校验
+
+//     boxes.push({
+//       type,
+//       size,
+//       headerSize,
+//       start: pos,
+//       dataStart: pos + headerSize,
+//       dataSize: size - headerSize,
+//       usertype,
+//     });
+
+//     pos += size;
+//   }
+//   return boxes;
+// }
 const testFile = path.resolve('./files/test1.mp4');
 console.log('testFile', testFile);
 

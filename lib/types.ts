@@ -6,8 +6,9 @@ export interface MoovInfo {
 
 export interface MvhdInfo {
   version: number;
-  creationTime: number;
-  modificationTime: number;
+  flags?: number;
+  ctime: number;
+  mtime: number;
   timescale: number;
   duration: number;
   durationSeconds: number;
@@ -17,13 +18,13 @@ export interface MvhdInfo {
   matrix: number[];
 }
 
-interface TkhdInfo {
+export interface TkhdInfo {
   version: number;
-  flags: number;
-  creationTime: bigint;
-  modificationTime: bigint;
+  flags?: number;
+  ctime: number;
+  mtime: number;
   trackId: number;
-  duration: bigint;
+  duration: number;
   layer: number;
   alternateGroup: number;
   volume: number;
@@ -58,8 +59,8 @@ export interface ElstEntry {
 
 export interface MdhdInfo {
   version: number;
-  creationTime: number;
-  modificationTime: number;
+  ctime: number;
+  mtime: number;
   timescale: number;
   duration: number;
   durationSeconds: number;
@@ -156,4 +157,65 @@ export interface TrackMeta {
 
 export interface BoxNode extends BoxHeader {
   children?: BoxNode[];
+}
+
+export interface ElstEntry {
+  segmentDuration: number;
+  mediaTime: number;
+  mediaRateInteger: number;
+  mediaRateFraction: number;
+}
+
+export interface MdhdInfo {
+  version: number;
+  ctime: number;
+  mtime: number;
+  timescale: number;
+  duration: number;
+  durationSeconds: number;
+  language: string;
+}
+
+export interface HdlrInfo {
+  handlerType: string;
+  name: string;
+}
+
+export interface SampleEntryInfo {
+  format: string;
+  dataReferenceIndex: number;
+  width?: number;
+  height?: number;
+  channelCount?: number;
+  sampleSize?: number;
+  sampleRate?: number;
+  /** 视频编码配置子 box（avcC/hvcC/vpcC/av1C）的原始数据 */
+  codecConfig?: { type: string; data: Uint8Array };
+}
+
+export interface SttsEntry {
+  sampleCount: number;
+  sampleDelta: number;
+}
+export interface StscEntry {
+  firstChunk: number;
+  samplesPerChunk: number;
+  sampleDescriptionIndex: number;
+}
+
+export interface StszInfo {
+  sampleSize: number; // 0 表示变长，需读 entrySizes
+  sampleCount: number;
+  entrySizes?: number[];
+}
+
+export interface MvexInfo {
+  trex: TrexInfo[];
+}
+export interface TrexInfo {
+  trackId: number;
+  defaultSampleDescriptionIndex: number;
+  defaultSampleDuration: number;
+  defaultSampleSize: number;
+  defaultSampleFlags: number;
 }

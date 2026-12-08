@@ -1,9 +1,9 @@
 import { BoxNode, Mp4Meta } from "./types";
 
 import { CONTAINER_BOXES } from "./constants";
-import { Parser } from "./parser";
+import { NodeParser } from "./node-parser";
 import Stream from "node:stream";
-import fs from "node:fs/promises";
+import { openNodeParser } from "./node-reader";
 import path from "path";
 
 export const probe = (file: string | Stream.Readable) => {
@@ -12,37 +12,40 @@ export const probe = (file: string | Stream.Readable) => {
   }
 };
 
-export function buildBoxTree(
-  view: DataView,
+export const buildBoxTree = async (
+  parser: NodeParser,
   start: number,
   end: number,
-): BoxNode[] {
-  return new Parser(view).getBoxHeaders().map((h) => {
+): Promise<BoxNode[]> => {
+  const headers = await parser.parseBoxHeaders(start, end);
+  const nodes: BoxNode[] = [];
+  for (const h of headers) {
     const node: BoxNode = { ...h };
     if (CONTAINER_BOXES.has(h.type)) {
-      node.children = buildBoxTree(view, h.dataStart, h.dataStart + h.dataSize);
+      node.children = await buildBoxTree(parser, h.dataStart, h.dataStart + h.dataSize);
     }
-    return node;
-  });
-}
+    nodes.push(node);
+  }
+  return nodes;
+};
 
 export const probeFile = async (file: string) => {
-  const buff = await fs.readFile(file);
-  const dataView = new DataView(buff.buffer, buff.byteOffset, buff.byteLength);
+  const start = Date.now();
+  console.log('probeFile', start);
+  const parser = await openNodeParser(file);
   const meta: Mp4Meta = {
-    size: buff.byteLength,
+    size: parser.fileSize,
     tracks: [],
   };
-  const parser = new Parser(dataView);
-  const boxes = parser.getBoxHeaders();
+  const boxes = await parser.getBoxHeaders();
   // console.log("boxesss", boxes);
   const ftypBox = boxes.find((b) => b.type === "ftyp");
   if (ftypBox) {
-    const brand = parser.parseFtyp(ftypBox);
+    const brand = await parser.parseFtyp(ftypBox);
     console.log("brand", brand, ftypBox.dataStart);
     meta.brand = brand;
   }
-  const moov = parser.getMoov();
+  const moov = await parser.getMoov();
   // console.log("moov %j", moov);
   for (const trak of moov?.tracks || []) {
     const hdlr = trak.mdia?.hdlr;
@@ -55,12 +58,16 @@ export const probeFile = async (file: string) => {
       entry?.width ? `${entry.width}x${entry.height}` : "",
     );
   }
-  const mdats = parser.getMdats();
+  const mdats = await parser.getMdats();
   console.log("mdats", mdats);
-  const videoCodec = parser.getVideoCodec();
+  const videoCodec = await parser.getVideoCodec();
   console.log("videoCodec", videoCodec);
-
+  await parser.close();
+  const end = Date.now();
+  console.log('probeFile', end, end - start);
 };
+
+
 const testFile = path.resolve("./files/test2.mp4");
 console.log("testFile", testFile);
 

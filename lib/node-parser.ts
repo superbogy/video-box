@@ -2,8 +2,11 @@ import {
   BoxHeader,
   ElstEntry,
   HdlrInfo,
+  IlstDataInfo,
+  IlstItemInfo,
   MdatInfo,
   MdhdInfo,
+  MetaInfo,
   MinfInfo,
   MoovInfo,
   MvexInfo,
@@ -16,6 +19,7 @@ import {
   TkhdInfo,
   TrakInfo,
   TrexInfo,
+  UdtaInfo,
   VideoCodecInfo,
 } from "./types";
 import { CODEC_CONFIG_BOXES, CONTAINER_BOXES, DEFAULT_BOX_HEADER_SIZE } from "./constants";
@@ -494,6 +498,12 @@ export class NodeParser {
     for (const trakBox of trackBoxes) {
       result.tracks.push(await this.getTrakChildBox(trakBox));
     }
+
+    // moov/udta
+    const udtaBox = await this.findChild(moovBox, "udta");
+    if (udtaBox) {
+      result.udta = await this.parseUdta(udtaBox);
+    }
     return result;
   }
 
@@ -528,6 +538,142 @@ export class NodeParser {
     return boxes
       .filter((box) => box.type === "mdat")
       .map((box) => this.parseMdat(box));
+  }
+
+  /**
+   * 解析 udta（User Data Box）
+   *
+   * udta 本身没有字段，只解析其中的 meta 元数据容器。
+   *
+   * @param box udta Box
+   * @returns udta 解析结果
+   */
+  async parseUdta(box: BoxHeader): Promise<UdtaInfo> {
+    const udta: UdtaInfo = {};
+    const children = await this.parseBoxHeaders(
+      box.dataStart,
+      box.dataStart + box.dataSize,
+    );
+    for (const child of children) {
+      if (child.type === "meta") {
+        udta.meta = await this.parseMeta(child);
+      }
+    }
+    return udta;
+  }
+
+  /**
+   * 解析 meta（元数据容器，Full Box）
+   *
+   * 标准形式的子 Box 从 version/flags 之后开始；部分 QuickTime 文件会省略
+   * 这 4 字节，因此先按标准形式解析，找不到 ilst/hdlr 时回退到数据区起点。
+   *
+   * @param box meta Box
+   * @returns meta 解析结果
+   */
+  async parseMeta(box: BoxHeader): Promise<MetaInfo> {
+    const end = box.dataStart + box.dataSize;
+    const meta: MetaInfo = {};
+    if (end <= box.dataStart) {
+      return meta;
+    }
+    await this.prefetch(box.dataStart, box.dataSize);
+
+    let children = this.parseBoxHeadersSafe(box.dataStart + 4, end);
+    if (!children.some((c) => c.type === "ilst" || c.type === "hdlr")) {
+      children = this.parseBoxHeadersSafe(box.dataStart, end);
+    }
+
+    for (const child of children) {
+      if (child.type === "ilst") {
+        meta.ilst = await this.parseIlst(child);
+      } else if (child.type === "hdlr") {
+        meta.hdlr = await this.parseHdlr(child);
+      }
+    }
+    return meta;
+  }
+
+  /**
+   * 解析 ilst（Item List Box）
+   *
+   * 每个子 Box 是一个元数据键，键名不是固定白名单；键内通常是 data Box，
+   * `----` 自定义键还包含 mean 与 name。
+   *
+   * @param box ilst Box
+   * @returns 元数据键列表
+   */
+  async parseIlst(box: BoxHeader): Promise<IlstItemInfo[]> {
+    await this.prefetch(box.dataStart, box.dataSize);
+    const itemBoxes = this.parseBoxHeadersSync(
+      box.dataStart,
+      box.dataStart + box.dataSize,
+    );
+
+    const items: IlstItemInfo[] = [];
+    for (const itemBox of itemBoxes) {
+      const item: IlstItemInfo = { key: itemBox.type, data: [] };
+      const itemEnd = itemBox.dataStart + itemBox.dataSize;
+      if (itemEnd <= itemBox.dataStart) {
+        items.push(item);
+        continue;
+      }
+      await this.prefetch(itemBox.dataStart, itemBox.dataSize);
+      for (const sub of this.parseBoxHeadersSync(itemBox.dataStart, itemEnd)) {
+        if (sub.type === "data") {
+          item.data.push(this.parseIlstData(sub));
+        } else if (sub.type === "mean" || sub.type === "name") {
+          // mean / name 都是 Full Box，version/flags 之后是 UTF-8 文本
+          item[sub.type] = this.readText(
+            sub.dataStart + 4,
+            sub.dataStart + sub.dataSize,
+          );
+        }
+      }
+      items.push(item);
+    }
+    return items;
+  }
+
+  /**
+   * 解析 ilst 项内的 data Box：version+flags(4) + locale(4) + value
+   * @param box data Box，数据区必须已预读
+   * @returns data Box 的类型、locale 与值
+   */
+  private parseIlstData(box: BoxHeader): IlstDataInfo {
+    if (box.dataSize < 8) {
+      return { type: 0, locale: 0, value: new Uint8Array(0) };
+    }
+    // version(1) + flags(3)，低 24 位即 type indicator
+    const type = this.readUint32(box.dataStart) & 0x00ffffff;
+    const locale = this.readUint32(box.dataStart + 4);
+    const valueStart = box.dataStart + 8;
+    const valueEnd = box.dataStart + box.dataSize;
+    const value = new Uint8Array(this.readBytes(valueStart, valueEnd - valueStart));
+    const info: IlstDataInfo = { type, locale, value };
+    if (type === 1) {
+      info.text = this.readText(valueStart, valueEnd);
+    } else if (type === 2) {
+      info.text = this.readText(valueStart, valueEnd, "utf-16be");
+    }
+    return info;
+  }
+
+  /** 在已预读区域内同步解析 Box 头部列表，遇到非法头部时返回空数组 */
+  private parseBoxHeadersSafe(start: number, end: number): BoxHeader[] {
+    try {
+      return this.parseBoxHeadersSync(start, end);
+    } catch {
+      return [];
+    }
+  }
+
+  /** 读取 [start, end) 区间并解码为文本 */
+  private readText(start: number, end: number, encoding = "utf-8"): string {
+    if (end <= start) {
+      return "";
+    }
+    return new TextDecoder(encoding).decode(this.readBytes(start, end - start));
   }
 
   private parseMvhdCommon(offset: number) {
@@ -610,98 +756,6 @@ export class NodeParser {
       ...common,
     };
   }
-
-  private parseTrakCommon(offset: number) {
-    let pos = offset;
-    const layer = this.readInt32(pos);
-    pos += 2;
-    const alternateGroup = this.readUint32(pos);
-    pos += 2;
-    const volume = this.readInt32(pos);
-    pos += 2;
-    const reserved3 = this.readInt16(pos);
-    pos += 2;
-    const matrix: number[] = [];
-
-    for (let i = 0; i < 9; i++) {
-      const value = this.readInt32(pos);
-      // Matrix 中第 9 个元素使用 2.30 定点数
-      matrix.push(i === 8 ? value / 1073741824 : value / 65536);
-      pos += 4;
-    }
-    const width = this.readUint32(pos) / 65536;
-    pos += 4;
-    const height = this.readUint32(pos) / 65536;
-    pos += 4;
-    return {
-      layer,
-      alternateGroup,
-      volume,
-      reserved3,
-      matrix,
-      width,
-      height,
-      pos,
-    };
-  }
-
-  // 用于描述当前媒体轨道（Track）的基本属性，包括 Track ID、播放时长、音量、旋转矩阵、视频宽高等
-  // parseTrak(box: BoxHeader) {
-  //   let pos = box.dataStart;
-  //   const version = this.readUint8(pos);
-  //   if (version !== 0 && version !== 1) {
-  //     throw new Error(`Unsupported trak version: ${version}`);
-  //   }
-  //   const flags =
-  //     (this.readUint8(pos + 1) << 16) |
-  //     (this.readUint8(pos + 2) << 8) |
-  //     this.readUint8(pos + 3);
-  //   // version(1)+flags(3)
-  //   pos += 4;
-  //   if (version === 1) {
-  //     const ctime = this.readUint64(pos);
-  //     pos += 8;
-  //     const mtime = this.readUint64(pos);
-  //     pos += 8;
-  //     const trackId = this.readUint32(pos);
-  //     pos += 4;
-  //     const reserved = this.readInt32(pos);
-  //     pos += 4;
-  //     const duration = this.readUint64(pos);
-  //     pos += 8;
-  //     const reserved2 = this.readInt32(pos);
-  //     pos += 8;
-  //     const common = this.parseTrakCommon(pos);
-  //     return {
-  //       trackId,
-  //       duration,
-  //       ctime,
-  //       mtime,
-  //       flags,
-  //       ...common,
-  //     };
-  //   } else {
-  //     const ctime = this.readUint32(pos);
-  //     pos += 4;
-  //     const mtime = this.readInt32(pos);
-  //     pos += 4;
-  //     const trackId = this.readUint32(pos);
-  //     pos += 4;
-  //     const duration = this.readUint64(pos);
-  //     pos += 4;
-  //     const reserved2 = this.readInt32(pos);
-  //     pos += 8;
-  //     const common = this.parseTrakCommon(pos);
-  //     return {
-  //       trackId,
-  //       duration,
-  //       ctime,
-  //       mtime,
-  //       flags,
-  //       ...common,
-  //     };
-  //   }
-  // }
 
 
   // sample table box, container box, 用于描述样本的属性
@@ -857,6 +911,12 @@ export class NodeParser {
       if (elstBox) {
         info.edts.elst = await this.parseElst(elstBox);
       }
+    }
+
+    // trak/udta
+    const udtaBox = await this.findChild(trak, "udta");
+    if (udtaBox) {
+      info.udta = await this.parseUdta(udtaBox);
     }
 
     // trak/mdia

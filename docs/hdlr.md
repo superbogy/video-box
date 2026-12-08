@@ -52,17 +52,17 @@ hdlr 是 FullBox，版本固定为 0，flags 固定为 0。Box Header 之后的 
 
 ### 4. 解析示例
 
-使用 [Parser](../lib/parser.ts) 解析 `hdlr`：
+使用 [NodeParser](../lib/node-parser.ts) 解析 `hdlr`：
 
 ```ts
-const parser = new Parser(dataView);
-const mdiaBox = parser.findChild(trakBox, "mdia")!;
-const hdlrBox = parser.findChild(mdiaBox, "hdlr")!;
-const hdlr = parser.parseHdlr(hdlrBox);
+const parser = await openNodeParser("./video.mp4");
+const mdiaBox = (await parser.findChild(trakBox, "mdia"))!;
+const hdlrBox = (await parser.findChild(mdiaBox, "hdlr"))!;
+const hdlr = await parser.parseHdlr(hdlrBox);
 // { handlerType: "vide", name: "VideoHandler" }
 ```
 
-对应实现见 [parser.ts](../lib/parser.ts) 中的 `parseHdlr`：跳过 `version+flags` 与 `pre_defined`，读取 4 字节 `handler_type`，再跳过 12 字节 `reserved`，最后按 C 字符串读取 `name`。
+对应实现见 [node-parser.ts](../lib/node-parser.ts) 中的 `parseHdlr`：跳过 `version+flags` 与 `pre_defined`，读取 4 字节 `handler_type`，再跳过 12 字节 `reserved`，最后按 C 字符串读取 `name`。
 
 ### 5. 注意事项
 

@@ -110,20 +110,20 @@ QuickTime 的 AudioSampleEntry 还有 version 1 和 version 2 两种扩展格式
 
 ### 7. 解析示例
 
-使用 [Parser](../lib/parser.ts) 解析 `stsd`：
+使用 [NodeParser](../lib/node-parser.ts) 解析 `stsd`：
 
 ```ts
-const parser = new Parser(dataView);
+const parser = await openNodeParser("./video.mp4");
 // trakBox 为 moov 下的 trak，handlerType 由 hdlr 得到（"vide" / "soun"）
-const mdiaBox = parser.findChild(trakBox, "mdia")!;
-const minfBox = parser.findChild(mdiaBox, "minf")!;
-const stblBox = parser.findChild(minfBox, "stbl")!;
-const stsdBox = parser.findChild(stblBox, "stsd")!;
-const entries = parser.parseStsd(stsdBox, "vide");
+const mdiaBox = (await parser.findChild(trakBox, "mdia"))!;
+const minfBox = (await parser.findChild(mdiaBox, "minf"))!;
+const stblBox = (await parser.findChild(minfBox, "stbl"))!;
+const stsdBox = (await parser.findChild(stblBox, "stsd"))!;
+const entries = await parser.parseStsd(stsdBox, "vide");
 // [{ format: "avc1", dataReferenceIndex: 1, width: 1080, height: 1920, codecConfig: {...} }]
 ```
 
-对应实现见 [parser.ts](../lib/parser.ts) 中的 `parseStsd`：
+对应实现见 [node-parser.ts](../lib/node-parser.ts) 中的 `parseStsd`：
 
 1. 跳过 `version + flags`，读取 `entry_count`；
 2. 对每个 entry 读取 `size` 与 `format`，按 `size` 定位下一个 entry；

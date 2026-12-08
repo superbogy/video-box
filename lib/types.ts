@@ -20,6 +20,7 @@ export interface MoovInfo {
   mvhd?: MvhdInfo;
   tracks: TrakInfo[];
   mvex?: MvexInfo;
+  udta?: UdtaInfo;
 }
 
 export interface MvhdInfo {
@@ -76,6 +77,42 @@ export interface TrakInfo {
     hdlr?: HdlrInfo;
     minf?: MinfInfo;
   };
+  udta?: UdtaInfo;
+}
+
+/** ilst 项内 data Box 的值 */
+export interface IlstDataInfo {
+  /** type indicator：1 UTF-8、2 UTF-16BE、13 JPEG、14 PNG、27 BMP、0 二进制 */
+  type: number;
+  /** locale / 语言，通常为 0 */
+  locale: number;
+  /** 原始值字节 */
+  value: Uint8Array;
+  /** type 为 1（UTF-8）或 2（UTF-16BE）时解码出的文本 */
+  text?: string;
+}
+
+/** ilst 中的一个元数据键 */
+export interface IlstItemInfo {
+  /** 键名 4cc，如 ©nam、covr、---- */
+  key: string;
+  /** 自定义键（----）的 mean */
+  mean?: string;
+  /** 自定义键（----）的 name */
+  name?: string;
+  /** data Box 列表，covr 可能包含多张图片 */
+  data: IlstDataInfo[];
+}
+
+/** meta（元数据容器，Full Box） */
+export interface MetaInfo {
+  hdlr?: HdlrInfo;
+  ilst?: IlstItemInfo[];
+}
+
+/** udta（用户数据） */
+export interface UdtaInfo {
+  meta?: MetaInfo;
 }
 
 export interface ElstEntry {

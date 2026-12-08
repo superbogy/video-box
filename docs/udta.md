@@ -38,4 +38,35 @@ moov
 - ilst 中的键名不是标准 Box 类型白名单，不能按固定列表匹配。
 - 元数据也可能以 `©nam` 形式直接挂在 udta 下，属于 QuickTime 风格，与 ilst 风格并存。
 
+### 5. 解析示例
+
+使用 [NodeParser](../lib/node-parser.ts) 解析 udta：
+
+```ts
+const parser = await openNodeParser("./video.mp4");
+const moov = await parser.getMoov();
+
+// moov/udta/meta/ilst
+const ilst = moov?.udta?.meta?.ilst ?? [];
+for (const item of ilst) {
+  for (const data of item.data) {
+    console.log(item.key, data.type, data.text);
+  }
+}
+await parser.close();
+```
+
+| 方法 | 说明 |
+| --- | --- |
+| `parseUdta(box)` | 遍历 udta 子 Box，解析其中的 meta |
+| `parseMeta(box)` | 先按 Full Box（跳过 4 字节 version/flags）解析子 Box，找不到 ilst/hdlr 时回退到数据区起点 |
+| `parseIlst(box)` | 解析每个元数据键，收集其 data Box；`----` 自定义键额外解析 mean / name |
+
+返回类型见 [types.ts](../lib/types.ts) 中的 `UdtaInfo`、`MetaInfo`、`IlstItemInfo`、`IlstDataInfo`：
+
+- `IlstItemInfo.key` 为键名 4cc（如 `©too`、`covr`、`----`），`data` 为该键下所有 data Box（covr 可能多张图片）。
+- `IlstDataInfo.type` 为 type indicator（1 UTF-8、2 UTF-16BE、13 JPEG、14 PNG、27 BMP、0 二进制），`value` 为原始字节，`text` 仅在 type 为 1/2 时给出解码后的文本。
+
+`moov` 与 `trak` 下的 udta 都会解析，分别挂在 `MoovInfo.udta` 与 `TrakInfo.udta`。
+
 相关文档：[ilst.md](./ilst.md)、[moov.md](./moov.md)、[trak.md](./trak.md)

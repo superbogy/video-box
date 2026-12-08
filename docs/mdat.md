@@ -36,15 +36,15 @@ faststart 的目标是把 `moov` 从文件尾部移到文件头部，让播放�
 
 ### 4. 解析示例
 
-使用 [Parser](../lib/parser.ts) 解析 mdat：
+使用 [NodeParser](../lib/node-parser.ts) 解析 mdat：
 
 ```ts
-const parser = new Parser(dataView);
-const mdats = parser.getMdats();
+const parser = await openNodeParser("./video.mp4");
+const mdats = await parser.getMdats();
 // [{ start: 40, size: 6609365, dataStart: 48, dataSize: 6609357, end: 6609405 }]
 
 // 也可以解析单个 Box
-const mdatBox = parser.getBoxHeaders().find((b) => b.type === "mdat")!;
+const mdatBox = (await parser.getBoxHeaders()).find((b) => b.type === "mdat")!;
 const mdat = parser.parseMdat(mdatBox);
 ```
 
@@ -56,7 +56,7 @@ const mdat = parser.parseMdat(mdatBox);
 | dataSize  | 媒体数据长度                           |
 | end       | mdat Box 结束偏移（不含），start + size |
 
-实现见 [parser.ts](../lib/parser.ts) 中的 `parseMdat` 与 `getMdats`，返回类型为 [types.ts](../lib/types.ts) 中的 `MdatInfo`。
+实现见 [node-parser.ts](../lib/node-parser.ts) 中的 `parseMdat` 与 `getMdats`，返回类型为 [types.ts](../lib/types.ts) 中的 `MdatInfo`。
 
 ### 5. 注意事项
 

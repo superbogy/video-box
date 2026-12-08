@@ -60,6 +60,12 @@ export interface RandomReader {
   close(): Promise<void>;
 }
 
+/** 带数据总长度的随机读取数据源 */
+export interface SizedReader extends RandomReader {
+  /** 数据总长度 */
+  readonly size: number;
+}
+
 export class NodeParser {
   private boxHeaders: BoxHeader[] = [];
   /** 数据总长度 */
@@ -84,6 +90,24 @@ export class NodeParser {
   /** 关闭数据源，解析结束后调用 */
   async close(): Promise<void> {
     await this.reader.close();
+  }
+
+  /**
+   * 读取 [position, position + length) 到新的 Uint8Array
+   * @param position 数据偏移
+   * @param length 读取长度
+   * @returns 长度为 length 的 Uint8Array
+   * @throws 实际读取字节数不足 length
+   */
+  async readAt(position: number, length: number): Promise<Uint8Array> {
+    const buf = new Uint8Array(length);
+    const { bytesRead } = await this.reader.read(buf, 0, length, position);
+    if (bytesRead !== length) {
+      throw new Error(
+        `读取失败：偏移 ${position} 处期望 ${length} 字节，实际 ${bytesRead} 字节`,
+      );
+    }
+    return buf;
   }
 
   /**

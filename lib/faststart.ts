@@ -1,129 +1,102 @@
 import { BoxHeader } from "./types";
 import { CONTAINER_BOXES } from "./constants";
 import { NodeParser } from "./node-parser";
-import fs from "node:fs/promises";
-import { openNodeParser } from "./node-reader";
-import path from "node:path";
 
 const MAX_MOOV_SIZE = 512 * 1024 * 1024;
 /** 流式复制时的单次读写块大小 */
 const COPY_CHUNK_SIZE = 4 * 1024 * 1024;
 
 /**
- * 将 MP4/MOV 的 moov 前置到 mdat 之前（faststart），结果写入 output
+ * 顺序写入器：按调用顺序追加数据
  *
- * 只有 moov 会被读入内存（用于修正 stco/co64 偏移），其余数据按块流式复制，
- * 因此大文件也不会 OOM。已经是 faststart 布局时原样复制到 output。
- *
- * @param input 输入文件路径
- * @param output 输出文件路径，不能与 input 相同
- * @throws 缺少 ftyp/moov/mdat、Box 结构异常或 stco 偏移超出 32 位范围
+ * 只要求按顺序写入，因此文件句柄、Blob 分片收集、HTTP 上传流等任意目标
+ * 都可以实现后传入，浏览器与 Node 通用；底层资源由调用方负责关闭。
  */
-export const faststart = async (input: string, output: string): Promise<void> => {
-  if (path.resolve(input) === path.resolve(output)) {
-    throw new Error("input and output must be different files");
-  }
-
-  const parser = await openNodeParser(input);
-  try {
-    if (!(await parser.getFtyp())) {
-      throw new Error("ftyp box not found");
-    }
-
-    const boxes = await parser.getBoxHeaders();
-    const moovBox = boxes.find((box) => box.type === "moov");
-    const mdatBox = boxes.find((box) => box.type === "mdat");
-    if (!moovBox || !mdatBox) {
-      throw new Error("not a supported MP4/MOV file: moov or mdat not found");
-    }
-    if (moovBox.size < 8 || moovBox.size > MAX_MOOV_SIZE) {
-      throw new Error(`abnormal moov size: ${moovBox.size}`);
-    }
-
-    const src = await fs.open(input, "r");
-    const dest = await fs.open(output, "w");
-    try {
-      // 已经是 faststart 布局（moov 在 mdat 之前），原样复制
-      if (moovBox.start < mdatBox.start) {
-        await copyRange(src, dest, 0, parser.fileSize);
-        return;
-      }
-
-      const moovStart = moovBox.start;
-      const moovEnd = moovStart + moovBox.size;
-
-      // moov 前移后，[mdat.start, moov.start) 内的数据整体后移 moov.size 字节，
-      // 该区间内的 chunk 偏移需要同步修正。
-      const moov = await readRange(src, moovStart, moovBox.size);
-      await rewriteChunkOffsets(
-        parser,
-        moov,
-        moovStart,
-        moovBox,
-        mdatBox.start,
-        moovStart,
-        moovBox.size,
-      );
-
-      // 新布局：[0, mdat.start) + moov + [mdat.start, moov.start) + [moov.end, EOF)
-      await copyRange(src, dest, 0, mdatBox.start);
-      await dest.write(moov);
-      await copyRange(src, dest, mdatBox.start, moovStart - mdatBox.start);
-      await copyRange(src, dest, moovEnd, parser.fileSize - moovEnd);
-    } finally {
-      await src.close();
-      await dest.close();
-    }
-  } finally {
-    await parser.close();
-  }
-};
-
-/** 读取 [position, position + length) 到内存 */
-async function readRange(
-  src: fs.FileHandle,
-  position: number,
-  length: number,
-): Promise<Buffer> {
-  const buf = Buffer.allocUnsafe(length);
-  const { bytesRead } = await src.read(buf, 0, length, position);
-  if (bytesRead !== length) {
-    throw new Error(
-      `读取失败：偏移 ${position} 处期望 ${length} 字节，实际 ${bytesRead} 字节`,
-    );
-  }
-  return buf;
+export interface RandomWriter {
+  /** 追加写入一段数据 */
+  write(data: Uint8Array): Promise<void>;
 }
 
-/** 按块把 [position, position + length) 从 src 复制到 dest 的当前写入位置 */
+/**
+ * 将 MP4/MOV 的 moov 前置到 mdat 之前（faststart），结果按顺序写入 writer
+ *
+ * 只有 moov 会被读入内存（用于修正 stco/co64 偏移），其余数据按块流式复制，
+ * 因此大文件也不会 OOM。已经是 faststart 布局时原样复制。
+ * 不依赖任何 Node 内置模块，浏览器与 Node 通用。
+ *
+ * @param parser 解析器，同时提供随机读取能力，由调用方负责关闭
+ * @param writer 顺序写入器，由调用方负责关闭
+ * @throws 缺少 ftyp/moov/mdat、Box 结构异常或 stco 偏移超出 32 位范围
+ */
+export const faststart = async (
+  parser: NodeParser,
+  writer: RandomWriter,
+): Promise<void> => {
+  if (!(await parser.getFtyp())) {
+    throw new Error("ftyp box not found");
+  }
+
+  const boxes = await parser.getBoxHeaders();
+  const moovBox = boxes.find((box) => box.type === "moov");
+  const mdatBox = boxes.find((box) => box.type === "mdat");
+  if (!moovBox || !mdatBox) {
+    throw new Error("not a supported MP4/MOV file: moov or mdat not found");
+  }
+  if (moovBox.size < 8 || moovBox.size > MAX_MOOV_SIZE) {
+    throw new Error(`abnormal moov size: ${moovBox.size}`);
+  }
+
+  // 已经是 faststart 布局（moov 在 mdat 之前），原样复制
+  if (moovBox.start < mdatBox.start) {
+    await copyRange(parser, writer, 0, parser.fileSize);
+    return;
+  }
+
+  const moovStart = moovBox.start;
+  const moovEnd = moovStart + moovBox.size;
+
+  // moov 前移后，[mdat.start, moov.start) 内的数据整体后移 moov.size 字节，
+  // 该区间内的 chunk 偏移需要同步修正。
+  const moov = await parser.readAt(moovStart, moovBox.size);
+  const moovView = new DataView(moov.buffer, moov.byteOffset, moov.byteLength);
+  await rewriteChunkOffsets(
+    parser,
+    moovView,
+    moovStart,
+    moovBox,
+    mdatBox.start,
+    moovStart,
+    moovBox.size,
+  );
+
+  // 新布局：[0, mdat.start) + moov + [mdat.start, moov.start) + [moov.end, EOF)
+  await copyRange(parser, writer, 0, mdatBox.start);
+  await writer.write(moov);
+  await copyRange(parser, writer, mdatBox.start, moovStart - mdatBox.start);
+  await copyRange(parser, writer, moovEnd, parser.fileSize - moovEnd);
+};
+
+/** 按块把 [position, position + length) 从 parser 复制到 writer */
 async function copyRange(
-  src: fs.FileHandle,
-  dest: fs.FileHandle,
+  parser: NodeParser,
+  writer: RandomWriter,
   position: number,
   length: number,
 ): Promise<void> {
-  if (length <= 0) {
-    return;
-  }
-  const buf = Buffer.allocUnsafe(Math.min(COPY_CHUNK_SIZE, length));
   let pos = position;
   let remaining = length;
   while (remaining > 0) {
-    const size = Math.min(buf.length, remaining);
-    const { bytesRead } = await src.read(buf, 0, size, pos);
-    if (bytesRead === 0) {
-      throw new Error(`读取失败：偏移 ${pos} 处已到文件末尾`);
-    }
-    await dest.write(buf, 0, bytesRead);
-    pos += bytesRead;
-    remaining -= bytesRead;
+    const size = Math.min(COPY_CHUNK_SIZE, remaining);
+    await writer.write(await parser.readAt(pos, size));
+    pos += size;
+    remaining -= size;
   }
 }
 
 /** 递归重写 moov 内所有 stco/co64 中落在移位区间内的偏移 */
 async function rewriteChunkOffsets(
   parser: NodeParser,
-  moov: Buffer,
+  moov: DataView,
   base: number,
   box: BoxHeader,
   shiftStart: number,
@@ -158,21 +131,21 @@ async function rewriteChunkOffsets(
 }
 
 function rewriteStco(
-  moov: Buffer,
+  moov: DataView,
   base: number,
   box: BoxHeader,
   shiftStart: number,
   shiftEnd: number,
   shift: number,
 ): void {
-  const count = moov.readUInt32BE(box.dataStart + 4 - base);
+  const count = moov.getUint32(box.dataStart + 4 - base);
   if (box.dataSize < 8 + count * 4) {
     throw new Error(`invalid stco box at ${box.start}`);
   }
   const entriesStart = box.dataStart + 8 - base;
   for (let i = 0; i < count; i++) {
     const pos = entriesStart + i * 4;
-    const offset = moov.readUInt32BE(pos);
+    const offset = moov.getUint32(pos);
     if (offset < shiftStart || offset >= shiftEnd) {
       continue;
     }
@@ -180,19 +153,19 @@ function rewriteStco(
     if (shifted > 0xffffffff) {
       throw new Error("chunk offset exceeds 32-bit range, co64 required");
     }
-    moov.writeUInt32BE(shifted, pos);
+    moov.setUint32(pos, shifted);
   }
 }
 
 function rewriteCo64(
-  moov: Buffer,
+  moov: DataView,
   base: number,
   box: BoxHeader,
   shiftStart: number,
   shiftEnd: number,
   shift: number,
 ): void {
-  const count = moov.readUInt32BE(box.dataStart + 4 - base);
+  const count = moov.getUint32(box.dataStart + 4 - base);
   if (box.dataSize < 8 + count * 8) {
     throw new Error(`invalid co64 box at ${box.start}`);
   }
@@ -202,15 +175,10 @@ function rewriteCo64(
   const delta = BigInt(shift);
   for (let i = 0; i < count; i++) {
     const pos = entriesStart + i * 8;
-    const offset = moov.readBigUInt64BE(pos);
+    const offset = moov.getBigUint64(pos);
     if (offset < start || offset >= end) {
       continue;
     }
-    moov.writeBigUInt64BE(offset + delta, pos);
+    moov.setBigUint64(pos, offset + delta);
   }
 }
-
-
-faststart("./files/test5.mp4", "./files/faststart5.1.mp4").catch((err) => {
-  console.error("faststart failed:", err);
-});

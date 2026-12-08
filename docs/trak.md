@@ -81,3 +81,26 @@ hdlr.handler_type = "vide"
 Audio Track:
 hdlr.handler_type = "soun"
 ```
+
+### 4. 解析结果结构
+
+`Parser.getTrakChildBox` 按盒子层级返回解析结果，字段与 Box 嵌套关系一一对应，不再扁平展开：
+
+```ts
+const moov = parser.getMoov()!;
+const trak = moov.tracks[0];
+
+trak.tkhd; // tkhd
+trak.edts?.elst; // edts/elst
+trak.mdia?.mdhd; // mdia/mdhd
+trak.mdia?.hdlr; // mdia/hdlr
+trak.mdia?.minf?.stbl?.stsd; // minf/stbl/stsd
+trak.mdia?.minf?.stbl?.stts;
+trak.mdia?.minf?.stbl?.stsc;
+trak.mdia?.minf?.stbl?.stsz;
+trak.mdia?.minf?.stbl?.stco; // 与 co64 二选一
+trak.mdia?.minf?.stbl?.co64;
+trak.mdia?.minf?.stbl?.stss;
+```
+
+对应类型定义见 [types.ts](../lib/types.ts) 中的 `TrakInfo`、`MinfInfo`、`StblInfo`。可选 Box 缺失时对应字段为 `undefined`。

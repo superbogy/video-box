@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "一个零第三方依赖的 C++20 命令行工具，用于读取 MP4/MOV 容器信息、提取内嵌封面，以及将 `moov` 前置（faststart），让视频支持边下边播。",
   "main": "index.js",
-  "type": "module",
+  "type": "commonjs",
   "directories": {
     "lib": "lib",
     "test": "tests"

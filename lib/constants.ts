@@ -22,3 +22,16 @@ export const CONTAINER_BOXES = new Set([
 ]);
 
 export const DEFAULT_BOX_HEADER_SIZE = 8;
+
+/** 常见解码配置 Box（sample entry 的子 Box） */
+export const CODEC_CONFIG_BOXES = new Set([
+  "avcC",
+  "hvcC",
+  "vpcC",
+  "av1C",
+  "esds",
+  "dOps",
+  "dac3",
+  "dec3",
+  "dfLa",
+]);

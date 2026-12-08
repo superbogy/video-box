@@ -1,4 +1,4 @@
-import { NodeParser, RandomReader } from "./node-parser";
+import { NodeParser, RandomReader, SizedReader } from "./node-parser";
 
 /**
  * 基于 Blob / File 的随机读取数据源
@@ -6,7 +6,8 @@ import { NodeParser, RandomReader } from "./node-parser";
  * `blob.slice()` 是惰性的，只有真正读取的区间才会载入内存，
  * 因此大文件同样不会整体读入。
  */
-const blobReader = (blob: Blob): RandomReader => ({
+export const blobReader = (blob: Blob): SizedReader => ({
+  size: blob.size,
   async read(buffer, offset, length, position) {
     const chunk = new Uint8Array(
       await blob.slice(position, position + length).arrayBuffer(),

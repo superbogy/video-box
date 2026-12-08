@@ -1,3 +1,21 @@
+/** 视频轨道的编码信息 */
+export interface VideoCodecInfo {
+  /** sample entry 格式 4cc，如 avc1、hvc1 */
+  format: string;
+  /** 编码名称，如 H.264、HEVC */
+  codec: string;
+  width: number;
+  height: number;
+  /** 平均帧率（fps），无法计算时为 0 */
+  frameRate: number;
+  /** 轨道时长（毫秒） */
+  durationMs: number;
+  /** H.264 的 profile_idc / HEVC 的 general_profile_idc */
+  profile?: number;
+  /** H.264 的 level_idc / HEVC 的 general_level_idc */
+  level?: number;
+}
+
 export interface MoovInfo {
   mvhd?: MvhdInfo;
   tracks: TrakInfo[];
@@ -35,19 +53,29 @@ export interface TkhdInfo {
   inMovie: boolean;
   inPreview: boolean;
 }
-
-export interface TrakInfo {
-  tkhd?: TkhdInfo;
-  elst?: ElstEntry[];
-  mdhd?: MdhdInfo;
-  hdlr?: HdlrInfo;
-  sampleEntries: SampleEntryInfo[];
+export interface StblInfo {
+  stsd?: SampleEntryInfo[];
   stts?: SttsEntry[];
   stsc?: StscEntry[];
   stsz?: StszInfo;
   stco?: number[];
   co64?: number[];
   stss?: number[];
+}
+export interface MinfInfo {
+  stbl?: StblInfo;
+}
+export interface TrakInfo {
+  tkhd?: TkhdInfo;
+  edts?: {
+    /** 编辑时间戳 */
+    elst?: ElstEntry[];
+  };
+  mdia?: {
+    mdhd?: MdhdInfo;
+    hdlr?: HdlrInfo;
+    minf?: MinfInfo;
+  };
 }
 
 export interface ElstEntry {
@@ -124,6 +152,20 @@ export interface BoxHeader {
   dataSize: number;
   /** 若为 uuid box，则为其扩展类型 */
   usertype?: Uint8Array;
+}
+
+/** mdat（Media Data Box）的数据区位置信息 */
+export interface MdatInfo {
+  /** mdat Box 在文件中的起始偏移 */
+  start: number;
+  /** mdat Box 总长度（含头部） */
+  size: number;
+  /** 媒体数据起始偏移 */
+  dataStart: number;
+  /** 媒体数据长度 */
+  dataSize: number;
+  /** mdat Box 结束偏移（不含），= start + size */
+  end: number;
 }
 
 export interface MP4Box {

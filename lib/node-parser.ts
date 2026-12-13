@@ -120,6 +120,8 @@ export class NodeParser {
       return;
     }
     const size = Math.min(length, this.fileSize - offset);
+    console.log('prefetch', size);
+
     const buf = new Uint8Array(size);
     const { bytesRead } = await this.reader.read(buf, 0, size, offset);
     this.block = {
@@ -176,16 +178,6 @@ export class NodeParser {
     return value >= 0x80000000 ? value - 0x100000000 : value;
   }
 
-  readUint(offset: number, bytes: 1 | 2 | 4) {
-    if (bytes === 1) {
-      return this.readUint8(offset);
-    }
-    if (bytes === 2) {
-      return this.readUint16(offset);
-    }
-    return this.readUint32(offset);
-  }
-
   /** 读取 64 位无符号整数 */
   readUint64(offset: number): number {
     // high × 2**32 + low === high << 32 | low
@@ -223,7 +215,7 @@ export class NodeParser {
     if (offset + 8 > this.fileSize) {
       throw new Error(`偏移量 ${offset} 超出文件范围 ${this.fileSize}`);
     }
-    const size = this.readUint32(offset);
+    const rawSize = this.readUint32(offset);
     const type = String.fromCharCode(
       this.readUint8(offset + 4),
       this.readUint8(offset + 5),
@@ -231,58 +223,42 @@ export class NodeParser {
       this.readUint8(offset + 7),
     );
     const start = offset;
-    const headerSize = DEFAULT_BOX_HEADER_SIZE;
-    const dataStart = start + headerSize;
-    const dataSize = size - headerSize;
-    const header: BoxHeader = {
+    let size = rawSize;
+    let headerSize = DEFAULT_BOX_HEADER_SIZE;
+
+    if (rawSize === 1) {
+      // 64 位扩展大小：size(4) + type(4) + largesize(8)
+      size = this.readUint64(offset + 8);
+      headerSize = 16;
+    } else if (rawSize === 0) {
+      // size 为 0 表示该 Box 一直延伸到文件末尾（常见于最后一个 mdat）
+      size = this.fileSize - offset;
+    } else if (rawSize < DEFAULT_BOX_HEADER_SIZE) {
+      throw new Error(`Box "${type}" 的 size (${rawSize}) 小于头部长度`);
+    }
+
+    let usertype: Uint8Array | undefined;
+    if (type === "uuid") {
+      // uuid box：type 之后还有 16 字节 usertype，属于扩展头部
+      const uuidHeaderSize = headerSize + 16;
+      if (size < uuidHeaderSize) {
+        throw new Error(
+          `uuid Box 的 size (${size}) 小于头部长度 ${uuidHeaderSize}`,
+        );
+      }
+      usertype = new Uint8Array(this.readBytes(offset + headerSize, 16));
+      headerSize = uuidHeaderSize;
+    }
+
+    return {
       size,
-      type: type.toString(),
+      type,
       headerSize,
       start,
-      dataStart,
-      dataSize,
-      usertype: undefined,
+      dataStart: start + headerSize,
+      dataSize: size - headerSize,
+      usertype,
     };
-    if (size === 1) {
-      // 64 位扩展大小：size(4) + type(4) + largesize(8)
-      const size64 = this.readUint64(offset + 8);
-      const headerSize = 16;
-      const dataStart = start + headerSize;
-      const dataSize = size64 - headerSize;
-      return {
-        ...header,
-        size: size64,
-        headerSize,
-        dataStart,
-        dataSize,
-      };
-    } else if (size === 0) {
-      // size 为 0 表示该 Box 一直延伸到文件末尾（常见于最后一个 mdat）
-      const boxSize = this.fileSize - offset;
-      return {
-        ...header,
-        size: boxSize,
-        dataStart,
-        dataSize: boxSize - headerSize,
-      };
-    }
-    if (size < DEFAULT_BOX_HEADER_SIZE) {
-      throw new Error(`Box "${type}" 的 size (${size}) 小于头部长度`);
-    }
-    if (type === "uuid") {
-      // uuid box：4 字节 type 后跟 16 字节 usertype
-      if (offset + headerSize + 16 > this.fileSize) {
-        return header;
-      }
-      const usertype = new Uint8Array(this.readBytes(offset + headerSize, 16));
-      return {
-        ...header,
-        size,
-        usertype,
-        headerSize: headerSize + 16,
-      };
-    }
-    return header;
   }
 
 
@@ -326,6 +302,13 @@ export class NodeParser {
     );
     return children.filter((b) => b.type === type);
   }
+
+  async parseFtyp(box: BoxHeader) {
+    await this.prefetch(box.dataStart, box.dataSize);
+    if (box.dataStart + 4 > this.fileSize) return undefined;
+    return this.readFourCharCode(box.dataStart);
+  }
+
 
   async parseElst(box: BoxHeader): Promise<ElstEntry[]> {
     await this.prefetch(box.dataStart, box.dataSize);
@@ -531,11 +514,6 @@ export class NodeParser {
     return result;
   }
 
-  async parseFtyp(box: BoxHeader) {
-    await this.prefetch(box.dataStart, box.dataSize);
-    if (box.dataStart + 4 > this.fileSize) return undefined;
-    return this.readFourCharCode(box.dataStart);
-  }
 
   /**
    * 解析 mdat（Media Data Box）

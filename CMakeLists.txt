@@ -27,6 +27,7 @@ configure_file(
 add_library(videobox_core STATIC
   src/core/cover.cpp
   src/core/faststart.cpp
+  src/core/parser.cpp
   src/core/probe.cpp)
 
 target_include_directories(videobox_core

@@ -28,5 +28,6 @@
     "**/node_modules": true,
     "**/files": true,
     "**/dist": true
-  }
+  },
+  "C_Cpp.errorSquiggles": "disabled"
 }

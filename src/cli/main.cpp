@@ -11,6 +11,8 @@
 #include "videobox/probe.h"
 #include "videobox/status.h"
 #include "videobox/version.h"
+#include "videobox/parser.h"
+#include "videobox/box.h"
 
 namespace {
 
@@ -35,34 +37,34 @@ int FailUsage(std::string_view detail) {
   return 2;
 }
 
-void PrintMediaInfo(const videobox::MediaInfo& info) {
-  std::cout << "容器: " << info.container << "\n"
-            << "文件大小: " << info.file_size << " 字节\n"
-            << "时长: " << info.duration_ms << " 毫秒\n"
-            << "码率: " << info.bitrate << " bps\n"
-            << "moov 前置: " << (info.moov_before_mdat ? "是" : "否") << "\n";
+// void PrintMediaInfo(const videobox::MediaInfo& info) {
+//   std::cout << "容器: " << info.container << "\n"
+//             << "文件大小: " << info.file_size << " 字节\n"
+//             << "时长: " << info.duration_ms << " 毫秒\n"
+//             << "码率: " << info.bitrate << " bps\n"
+//             << "moov 前置: " << (info.moov_before_mdat ? "是" : "否") << "\n";
 
-  for (const auto& stream : info.video_streams) {
-    std::cout << "视频流: " << stream.codec << " " << stream.width << "x" << stream.height
-              << " @" << stream.frame_rate.numerator << "/" << stream.frame_rate.denominator
-              << "\n";
-  }
-  for (const auto& stream : info.audio_streams) {
-    std::cout << "音频流: " << stream.codec << " " << stream.sample_rate << "Hz "
-              << stream.channels << "ch\n";
-  }
-  for (const auto& [key, value] : info.tags) {
-    std::cout << "标签 " << key << ": " << value << "\n";
-  }
-}
+//   for (const auto& stream : info.video_streams) {
+//     std::cout << "视频流: " << stream.codec << " " << stream.width << "x" << stream.height
+//               << " @" << stream.frame_rate.numerator << "/" << stream.frame_rate.denominator
+//               << "\n";
+//   }
+//   for (const auto& stream : info.audio_streams) {
+//     std::cout << "音频流: " << stream.codec << " " << stream.sample_rate << "Hz "
+//               << stream.channels << "ch\n";
+//   }
+//   for (const auto& [key, value] : info.tags) {
+//     std::cout << "标签 " << key << ": " << value << "\n";
+//   }
+// }
 
 int RunProbe(const std::filesystem::path& input) {
-  videobox::MediaInfo info;
-  const auto status = videobox::ProbeMedia(input, info);
-  if (!status.ok()) {
-    return Fail(status);
-  }
-  PrintMediaInfo(info);
+  std::cout << "开始探查文件: " << input.string() << std::endl;
+  videobox::Parser parser(input);
+  parser.open();
+  std::vector<videobox::BoxHeader> boxes = parser.parse_box_headers();
+  std::cout << "总 box 数量: " << boxes.size() << std::endl;
+  
   return 0;
 }
 

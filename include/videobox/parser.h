@@ -68,6 +68,29 @@ class Parser {
   std::string parse_ftyp(BoxHeader& box);
   std::vector<ElstEntry> parse_elst(BoxHeader& box);
   Mdhd parse_mdhd(BoxHeader& box);
+  Mvhd parse_mvhd(BoxHeader& box);
+  Hdlr parse_hdlr(BoxHeader& box);
+  /** 解析 stsd 中的 sample entry；handler_type 决定按视频（vide）还是音频（soun）布局解析 */
+  std::vector<SampleEntry> parse_stsd(BoxHeader& box, const std::string& handler_type);
+  std::string read_cstring(uint64_t offset, uint64_t max_len);
+  std::vector<SttsEntry> parse_stts(BoxHeader& box);
+  std::vector<StscEntry> parse_stsc(BoxHeader& box);
+  StszEntry parse_stsz(BoxHeader& box);
+  std::vector<uint32_t> parse_stss(BoxHeader &box);
+  std::vector<uint32_t> parse_stco(BoxHeader& box);
+  std::vector<uint64_t> parse_co64(BoxHeader &box);
+  Trex parse_trex(BoxHeader& box);
+  Moov parse_moov(BoxHeader& box);
+  Tkhd parse_tkhd(BoxHeader& box);
+  Trak parse_trak(BoxHeader &box);
+  /** 查找第一个 moov Box */
+  std::optional<BoxHeader> get_moov(void);
+
+  std::optional<Ftype> get_ftyp();
+
+  std::optional<VideoCodec> get_video_codec();
+
+
 
  private:
   std::string input_;

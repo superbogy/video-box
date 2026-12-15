@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <unordered_map>
 namespace videobox {
 
   struct BoxHeader {
@@ -28,6 +29,7 @@ namespace videobox {
 
   struct Mvhd {
     uint32_t version = 0;
+    uint32_t flags = 0;
     uint32_t ctime = 0;
     uint32_t mtime = 0;
     uint32_t time_scale = 0;
@@ -41,6 +43,7 @@ namespace videobox {
 
   struct Tkhd {
     uint32_t version = 0;
+    uint32_t flags = 0;
     uint64_t ctime = 0;
     uint64_t mtime = 0;
     uint32_t track_id = 0;
@@ -189,13 +192,26 @@ namespace videobox {
     Udta udta;
   };
 
+  struct VideoCodec {
+    std::string format;
+    std::string codec;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint64_t duration_ms = 0;
+    double frame_rate = 0;
+    uint32_t profile = 0;
+    uint32_t level = 0;
+  };
 
+  inline const std::unordered_map<std::string, std::string> VIDEO_CODEC_NAMES = {
+    {"avc1", "H.264"},
+    {"avc3", "H.264"},
+    {"hvc1", "HEVC"},
+    {"hev1", "HEVC"},
+    {"vp09", "VP9"},
+    {"av01", "AV1"},
+    {"mp4v", "MPEG-4 Visual"},
+    {"encv", "Encrypted Video"},
+  };
 
- 
-
-
-
- 
-
- 
 }

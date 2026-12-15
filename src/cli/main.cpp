@@ -64,7 +64,23 @@ int RunProbe(const std::filesystem::path& input) {
   parser.open();
   std::vector<videobox::BoxHeader> boxes = parser.parse_box_headers();
   std::cout << "总 box 数量: " << boxes.size() << std::endl;
-  
+  auto moov_box = parser.get_moov();
+  if (moov_box.has_value()) {
+    std::cout << "moov: " << moov_box->type << std::endl;
+    videobox::Moov moov = parser.parse_moov(*moov_box);
+    auto codec = parser.get_video_codec();
+    if (codec.has_value()) {
+       std::cout << "视频编码器: " << codec.value().format << " " << codec->codec << " " << codec.value().width << "x" << codec.value().height << "n";
+    }
+   
+
+
+
+  }
+
+
+
+ 
   return 0;
 }
 

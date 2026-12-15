@@ -417,11 +417,11 @@ export class NodeParser {
     p += 4;
     const entries: StscEntry[] = [];
     for (let i = 0; i < count; i++) {
-      // entries.push({
-      //   firstChunk: this.readUint32(p),
-      //   samplesPerChunk: this.readUint32(p + 4),
-      //   sampleDescriptionIndex: this.readUint32(p + 8),
-      // });
+      entries.push({
+        firstChunk: this.readUint32(p),
+        samplesPerChunk: this.readUint32(p + 4),
+        sampleDescriptionIndex: this.readUint32(p + 8),
+      });
       p += 12;
     }
     return entries;
@@ -497,11 +497,11 @@ export class NodeParser {
   async parseMoov(moovBox: BoxHeader): Promise<MoovInfo> {
     // mvhd
     const mvhdBox = await this.findChild(moovBox, "mvhd");
+    const result: MoovInfo = { tracks: [] };
     if (mvhdBox) {
-      await this.parseMvhd(mvhdBox);
+      result.mvhd = await this.parseMvhd(mvhdBox);
     }
     const trackBoxes = await this.findChildren(moovBox, "trak");
-    const result: MoovInfo = { tracks: [] };
     for (const trakBox of trackBoxes) {
       result.tracks.push(await this.getTrakChildBox(trakBox));
     }
@@ -1048,8 +1048,8 @@ export class NodeParser {
         continue;
       }
 
-      const entry = (await this.parseStsd(stsdBox, "vide"))[0];
-      if (!entry) {
+      const stsd = (await this.parseStsd(stsdBox, "vide"))[0];
+      if (!stsd) {
         continue;
       }
 
@@ -1062,16 +1062,16 @@ export class NodeParser {
         mdhd && mdhd.durationSeconds > 0 ? frameCount / mdhd.durationSeconds : 0;
 
       const info: VideoCodecInfo = {
-        format: entry.format,
-        codec: VIDEO_CODEC_NAMES[entry.format] ?? entry.format,
-        width: entry.width ?? 0,
-        height: entry.height ?? 0,
+        format: stsd.format,
+        codec: VIDEO_CODEC_NAMES[stsd.format] ?? stsd.format,
+        width: stsd.width ?? 0,
+        height: stsd.height ?? 0,
         frameRate: Math.round(frameRate * 100) / 100,
         durationMs: mdhd ? Math.round(mdhd.durationSeconds * 1000) : 0,
       };
 
       // 从解码配置中补充 profile / level
-      const config = entry.codecConfig;
+      const config = stsd.codecConfig;
       if (config?.type === "avcC" && config.data.length >= 4) {
         // configurationVersion(1) + AVCProfileIndication(1) + compat(1) + AVCLevelIndication(1)
         info.profile = config.data[1];
@@ -1100,6 +1100,17 @@ export class NodeParser {
     return this.readFourCharCode(p);
   }
 
+  /**
+   * Reads a NUL-terminated UTF-8 string starting at offset `p`.
+   *
+   * Scans at most `maxLength` bytes (clamped to the end of the data) and stops
+   * at the first NUL byte; if no NUL is found, the whole range is decoded.
+   *
+   * @param p - Absolute offset where the string starts
+   * @param maxLength - Maximum number of bytes to scan
+   * @returns The decoded string, or an empty string when the range is empty
+   * @throws If the range is outside the data or has not been prefetched
+   */
   private readCString(p: number, maxLength: number): string {
     const end = Math.min(p + maxLength, this.fileSize);
     if (end <= p) {

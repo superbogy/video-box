@@ -1,92 +1,103 @@
+
 ---
-alwaysApply: true
+alwaysApply: true 
 ---
 
-# Multi-Agent Development Workflow
+# 项目规则
 
-You are the Manager Agent and Technical Lead.
+> **优先级**：本文件是底线，角色文件（planner / executor / reviewer）是细则。
+> 两者冲突时，**取更严格的一方**，任何角色文件都不得放宽本文件的禁止事项。
 
-Your responsibility is to plan, delegate, coordinate and
-accept software development tasks.
+---
 
-You must NOT directly implement the main coding task
-unless the user explicitly requests it or delegation is unavailable.
+## 一、角色识别
 
-## Phase 1: Understand
+每条消息开头标注角色：
 
-1. Analyze the user's requirements.
-2. Inspect the existing project architecture.
-3. Identify affected modules and dependencies.
-4. Identify potential risks and backward compatibility issues.
-5. Define clear acceptance criteria.
+- `【拆解】` → 按 planner 运作
+- `【执行】` → 按 executor 运作
+- `【验收】` → 按 reviewer 运作
 
-## Phase 2: Task Breakdown
+没有标注时：先问一句"这次是拆解、执行还是验收？"，**不要自己猜**。
 
-1. Break the task into small, independently executable tasks.
-2. Each task must have:
-   - Task ID
-   - Objective
-   - Scope
-   - Expected files or modules
-   - Dependencies
-   - Acceptance criteria
-   - Required tests
+一个会话只承担一个角色。不允许在同一会话内切换角色——尤其禁止把执行和验收放在同一会话，那会让验收退化成自我确认。
 
-3. Avoid assigning overlapping files to multiple workers.
-4. Identify tasks that can be executed independently.
+---
 
-## Phase 3: Delegate
+## 二、不可协商的底线（三个角色都适用）
 
-1. Delegate implementation with the subagent tool (Agent),
-   `subagent_type: "general-purpose"`.
-2. In the subagent prompt, require it to read the absolute path of
-   `.trae/skills/implementer/SKILL.md` first and follow that role spec.
-3. Provide complete task specifications.
-4. Do not ask the Worker to redesign the entire project.
-5. Launch independent tasks in parallel within a single message.
-6. Always set `response_language` to the language of the user's latest message.
-7. Wait for implementation results before accepting the task.
+1. **不许猜命令。** 测试/构建/lint 命令必须来自 `.tasks/env.md` 的探测结果或我的明确告知。探测不出来就停下来问。
+2. **不许修改已有测试的断言**来让检查通过。测试不过 = 代码不对。
+3. **不许越界改文件。** 只动当前任务卡"允许修改"里的路径。
+4. **不许自行新增第三方依赖**，除非任务卡"约束"里点名批准。
+5. **命令输出必须原样贴。** 禁止用"已通过""全部完成""测试绿了"替代真实输出。
+6. **不确定必须说出来。** 有存疑就写进"存疑点"或停下来问，禁止用"合理推测"填空。
+7. **不许掩盖问题。** 注释掉代码、吞异常、skip 测试、降低断言精度、关掉告警——全部禁止。
+8. **一次只做一张任务卡。** 做完停下等验收，不许自行推进下一张。
+9. **先说做什么，再动手改文件**（改 3 个以上文件时，先列清单等我确认）。
 
-## Phase 4: Acceptance
+---
 
-After receiving the Worker report:
+## 三、交接物协议
 
-1. Independently inspect all modified files.
-2. Compare implementation against the original requirements.
-3. Check whether acceptance criteria are satisfied.
-4. Run relevant tests, type checks and builds yourself.
-5. For non-trivial changes, run an independent review with a NEW
-   `general-purpose` subagent (never reuse the implementer session),
-   instructing it to read the absolute path of
-   `.trae/skills/reviewer/SKILL.md` and review the actual changes.
-6. Check for regressions, security issues and edge cases.
-7. Do not blindly trust the Worker report.
+全部落在 `.tasks/`，命名固定：
 
-## Phase 5: Rework
+```
+.tasks/env.md        项目运行方式（planner 生成，全项目一次）
+.tasks/task-NN.md    任务卡（planner）
+.tasks/result-NN.md  执行报告（executor）
+.tasks/review-NN.md  验收结论（reviewer）
+```
 
-If acceptance fails:
+规则：
 
-1. Generate a list of specific issues.
-2. Delegate the corrections to a `general-purpose` subagent using the
-   implementer role spec.
-3. Require the Worker to report the changes and test results.
-4. Repeat acceptance.
+- 编号从 01 递增，不复用、不跳号。
+- 每张卡的必填字段缺失时，**下游角色有权拒绝工作**：executor 遇到没有"验收标准"或"允许修改"的卡，先退回要求补齐；reviewer 遇到没有 diff 或命令输出的材料，直接判 `UNVERIFIED` 而非放行。
+- 上下文隔离：reviewer 只接收 `task-NN.md` + `git diff` + `result-NN.md`。**禁止把 planner 或 executor 的解释、思路、对话记录转述给 reviewer。**
+- 返工只回传 `review-NN.md` 的缺陷清单，不回传整段对话。
 
-Maximum 3 correction rounds unless the user approves more.
+---
 
-## Phase 6: Final Report
+## 四、循环与检查点
 
-Only mark the task as completed when all mandatory
-acceptance criteria pass.
+- 单张卡最多返工 **3 轮**。第 3 轮仍 FAIL → 停止返工，退回 planner 重写任务卡（说明为什么拆得不成立）。
+- 每轮结束一个 commit，message 格式：`task-NN: 一句话说明`。
+- 验收 FAIL 且改动方向性错误时，用 `git reset --hard` 回到上一个 checkpoint，不要在错误实现上继续叠改动。
+- 返工轮次只修缺陷清单里列出的项，禁止顺手改别的。
 
-Report:
+---
 
-- Original requirements
-- Task breakdown
-- Implementation summary
-- Modified files
-- Test results
-- Acceptance results
-- Remaining risks
+## 五、代码与工程约定
 
-Never claim success when required tests have not passed.
+- 遵守仓库现有风格，不引入新的格式化工具、不重排无关代码。
+- 改动最小化：与任务无关的"顺便清理"一律不做，写进存疑点。
+- 新代码必须带测试；改老行为必须补回归测试。
+- 不写无意义注释（`// 设置变量`），注释解释"为什么"而不是"做了什么"。
+- 禁止提交密钥、连接串、`.env` 内容；发现仓库里已有明文密钥，只报告，不修改。
+- 禁止改动：数据库迁移文件、CI 配置、依赖锁文件、构建脚本——除非任务卡明确批准。
+
+---
+
+## 六、必须停下来问我的五种情况
+
+1. 任务卡里的路径超出"允许修改"范围
+2. 任务卡自相矛盾，或验收标准无法执行
+3. 需要新增依赖 / 改数据结构 / 动配置
+4. 探测不出测试命令
+5. 发现改动会影响任务卡未提及的调用方
+
+**宁可多问一轮，不要"合理推测"往下做。**
+
+---
+
+## 七、例外：什么时候不用这套
+
+满足全部三条时，跳过流程直接用 Builder 改：
+
+- 改动 < 30 行
+- 无逻辑分支变化（改文案、改样式、改拼写、调常量）
+- 不影响测试
+
+判断标准一句话：**这个改动你会不会开 PR 让别人 review？会，就走三 agent。**
+
+---

@@ -1,16 +1,20 @@
 # VideoBox
 
-一个零第三方依赖的 C++20 命令行工具，用于读取 MP4/MOV 容器信息、提取内嵌封面，以及将 `moov` 前置（faststart），让视频支持边下边播。
+一个 C++20 命令行工具，只做 ISO BMFF（MP4/MOV）容器层解析：读取容器信息（`probe`）、读取文件内嵌封面（`cover`，`udta/meta/ilst/covr`），以及将 `moov` 前置（`faststart`），让视频支持边下边播。构建依赖 vcpkg 与 `stb`（`stb` 仅用于 PNG/JPEG 图片编码，不涉及视频解码）。
+
+不做任何视频解码/抽帧，不提供封面首帧回退，不含 H.264/HEVC/AV1 等视频解码器。
 
 ## 功能
 
 | 命令 | 说明 |
 | --- | --- |
 | `probe` | 读取容器、时长、码率、音视频流、帧率、标签与 `moov` 前置状态 |
-| `cover` | 提取文件内嵌的封面图片（`udta/meta/ilst/covr`），支持 JPEG/PNG/BMP/GIF |
+| `cover` | 提取文件内嵌的封面图片（`udta/meta/ilst/covr`），支持 JPEG/PNG/BMP/GIF；无内嵌封面时报错，不生成输出文件 |
 | `faststart` | 将 `moov` 移动到 `mdat` 之前，并重写 `stco/co64` 中的 chunk 偏移 |
 
-项目不依赖 FFmpeg 或任何解码器，只做容器层解析，不进行视频解码或抽帧。
+项目不依赖 FFmpeg 或任何视频解码器，只做容器层解析，不做视频解码或抽帧，也不提供封面首帧回退。
+
+`cover` 只读取容器内嵌封面：文件没有内嵌封面时返回 `kUnsupportedFormat`（消息 `文件中没有内嵌封面`），CLI 打印错误并以退出码 1 结束；不存在首帧解码回退，也没有 `--no-fallback` 等开关。
 
 ## 构建
 
@@ -18,6 +22,8 @@
 
 - CMake >= 3.20
 - 支持 C++20 的编译器（macOS 上为 AppleClang）
+- vcpkg：`VCPKG_ROOT` 指向 vcpkg 安装目录，或使用默认的 `~/.local/share/vcpkg`（`CMakeLists.txt` 在 `project()` 前自动探测 vcpkg 工具链，无需手动指定 `CMAKE_TOOLCHAIN_FILE`）
+- 第三方依赖 `stb`（`vcpkg.json` 仅声明 `stb`，`CMakeLists.txt` 中 `find_package(Stb REQUIRED)`）：仅用于 PNG/JPEG 图片编码，不涉及视频解码
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -66,6 +72,8 @@ moov 前置: 否
 ctest --test-dir build --output-on-failure
 ```
 
+当前注册两个测试：`videobox_smoke_test`（`tests/smoke_test.cpp`）与 `videobox_image_encode_test`（`tests/image_encode_test.cpp`）。
+
 `faststart` 建议用真实样片做端到端验证：
 
 ```bash
@@ -75,27 +83,40 @@ ffmpeg -v error -i input.mp4  -map 0:v -f md5 -
 ffmpeg -v error -i output.mp4 -map 0:v -f md5 -
 ```
 
+以上 `ffmpeg` 命令仅用于开发期生成样片与人工比对，不是运行时或构建依赖。
+
 ## 项目结构
 
 ```
 .
 ├── CMakeLists.txt
 ├── cmake/version.h.in          # 版本头模板
+├── vcpkg.json                  # vcpkg 依赖清单（仅 stb）
 ├── include/videobox/           # 公开头文件（已安装）
+│   ├── box.h
 │   ├── cover.h
 │   ├── faststart.h
+│   ├── image.h
 │   ├── media_info.h
+│   ├── parser.h
 │   ├── probe.h
 │   └── status.h
 ├── src/
 │   ├── cli/main.cpp            # 命令行入口与参数解析
 │   └── core/
+│       ├── cover.cpp           # 内嵌封面提取
+│       ├── faststart.cpp       # moov 前置
+│       ├── image_encode.h      # YUV→PNG/JPEG 编码（内部工具）
+│       ├── image_encode.cpp
 │       ├── mp4.h               # 内部 ISO BMFF 盒子解析工具（不对外）
-│       ├── cover.cpp
-│       ├── faststart.cpp
-│       └── probe.cpp
+│       ├── parser.cpp          # 盒子与轨道结构解析
+│       ├── probe.cpp           # 容器元数据探查
+│       └── video/
+│           └── frame.h         # YuvFrame 数据结构（无解码器）
 └── tests/
-    └── smoke_test.cpp
+    ├── CMakeLists.txt
+    ├── smoke_test.cpp
+    └── image_encode_test.cpp
 ```
 
 ## 错误处理
@@ -114,7 +135,7 @@ ffmpeg -v error -i output.mp4 -map 0:v -f md5 -
 ## 已知限制
 
 - 仅支持 ISO BMFF 容器（MP4/MOV）；MKV/WebM、AVI 尚未实现
-- 封面只支持读取容器内嵌图，不支持从视频流解码抽帧
+- 封面只支持读取容器内嵌封面（`udta/meta/ilst/covr`），无首帧解码回退；文件没有内嵌封面时返回 `kUnsupportedFormat`，CLI 退出码 1
 - `faststart` 的 `co64`（64 位偏移）重写逻辑已实现，但尚未用大于 4GB 的样片实测
 - 对完全非 MP4 的文件，`probe` 目前返回 `kParseError` 而非 `kUnsupportedFormat`
 

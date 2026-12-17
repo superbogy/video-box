@@ -6,8 +6,8 @@
 
 - 语言标准：C++20（`CMAKE_CXX_EXTENSIONS OFF`）
 - 构建系统：CMake >= 3.20
-- 第三方依赖：无。不要引入 FFmpeg、libav* 或其他解析库
-- 目标：只做 ISO BMFF（MP4/MOV）容器层解析，不做解码
+- 第三方依赖：vcpkg（`vcpkg.json` 仅声明 `stb`，`CMakeLists.txt` 中 `find_package(Stb REQUIRED)`）。`stb` 仅用于 PNG/JPEG 图片编码：`src/core/image_encode.cpp` 引用 `stb_image_write.h`，`tests/image_encode_test.cpp` 引用 `stb_image.h` 校验编码结果，不涉及视频解码。不要引入 FFmpeg、libav* 或其他视频解码/解析库
+- 目标：只做 ISO BMFF（MP4/MOV）容器层解析（`probe`）、读取文件内嵌封面（`udta/meta/ilst/covr`）与 `moov` 前置（`faststart`）；不做任何视频解码/抽帧，不提供封面首帧回退，不含 H.264/HEVC/AV1 等视频解码器
 
 ## 常用命令
 
@@ -18,6 +18,7 @@ ctest --test-dir build --output-on-failure   # 测试
 ./build/videobox probe sample.mp4
 ```
 
+- 配置前需有 vcpkg：`VCPKG_ROOT` 指向 vcpkg 安装目录，或使用默认的 `~/.local/share/vcpkg`（`CMakeLists.txt` 在 `project()` 前自动探测 `scripts/buildsystems/vcpkg.cmake` 工具链）
 - `cmake` 不在 PATH 时，优先检查 `~/.local/bin/cmake`（本机曾以预编译包方式安装到该目录）
 - 开启 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`（默认已开启），`build/compile_commands.json` 供 clangd 使用
 - IDE 使用 clangd，通过根目录 `.clangd` 的 `CompilationDatabase: build` 定位编译数据库；改构建目录结构时同步更新
@@ -28,11 +29,14 @@ ctest --test-dir build --output-on-failure   # 测试
 | --- | --- |
 | `include/videobox/*.h` | 公开 API（会被安装），修改需保持向后兼容并补注释 |
 | `src/core/mp4.h` | 内部盒子解析工具：大端读写、FourCC、内存/流式盒子遍历。头文件形式，不对外暴露 |
+| `src/core/parser.cpp` | `Parser`：按需读取盒头并解析 `ftyp/mvhd/trak/tkhd/edts/mdia/mdhd/hdlr/minf/stbl/stsd/stts/stsc/stsz/stss/stco/co64/elst/trex/udta/meta/ilst` 等结构 |
 | `src/core/probe.cpp` | `ProbeMedia`：`ftyp/mvhd/trak/tkhd/mdhd/hdlr/stsd/stts/udta/meta/ilst` |
-| `src/core/cover.cpp` | `ExtractCover`：`udta/meta/ilst/covr` |
+| `src/core/cover.cpp` | `ExtractCover`：只读取 `udta/meta/ilst/covr` 内嵌封面；没有内嵌封面返回 `kUnsupportedFormat`，无首帧回退 |
 | `src/core/faststart.cpp` | `ApplyFaststart`：顶层盒子重排 + `stco/co64` 偏移重写 |
+| `src/core/image_encode.h`、`src/core/image_encode.cpp` | 内部 YUV→PNG/JPEG 编码工具（`EncodeYuvFrameToImage`，引用 `stb_image_write.h`）；目前仅由 `tests/image_encode_test.cpp` 使用，未接入 `cover`/CLI |
+| `src/core/video/frame.h` | 仅保留 `YuvFrame` 数据结构（8bit 4:2:0 平面与色彩矩阵字段），无解码器 |
 | `src/cli/main.cpp` | 子命令解析与输出；业务错误统一走 `Status` |
-| `tests/` | 冒烟测试；新增解析逻辑时补充针对性用例 |
+| `tests/` | 现有 `smoke_test.cpp` 与 `image_encode_test.cpp` 两个测试；新增解析逻辑时补充针对性用例 |
 
 ## 编码约定
 
@@ -69,7 +73,9 @@ ffmpeg -v error -i sample.mp4 -map 0:v -f md5 -
 ffmpeg -v error -i fast.mp4   -map 0:v -f md5 - # 期望：两个 MD5 一致
 ```
 
-封面路径可用 `-disposition:v:1 attached_pic` 把图片内嵌进 MP4，再验证 `cover` 输出字节与原始图片完全一致。
+以上 `ffmpeg` 命令仅用于开发期生成样片与人工比对，不是运行时或构建依赖。
+
+封面路径：可用 `-disposition:v:1 attached_pic` 把图片内嵌进 MP4，再验证 `cover` 输出字节与原始图片完全一致。`cover` 只读取容器内嵌封面，文件没有内嵌封面时返回 `kUnsupportedFormat`（消息 `文件中没有内嵌封面`），CLI 退出码 1 且不生成输出文件，例如 `./build/videobox cover files/test1.mp4 --out /tmp/cover.jpg`；不存在首帧解码回退。
 
 ## 提交前检查清单
 

@@ -10,7 +10,6 @@
 #include <string>
 
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,27 +23,51 @@ namespace {
 /** stsd 中属于解码配置的子 Box */
 const std::unordered_set<std::string> kCodecConfigBoxes = {
     "avcC", "hvcC", "vpcC", "av1C", "esds", "dOps", "dac3", "dec3", "dfLa"};
+
+std::string BoxRangeMessage(const std::string& input, const char* box_type,
+                            uint64_t data_start, uint64_t file_size) {
+  return "盒子数据区越界: " + std::string(box_type) + " 文件 " + input + " 偏移 " +
+         std::to_string(data_start) + "，文件大小 " + std::to_string(file_size);
+}
 }  // namespace
 
 Parser::Parser(std::string input) : input_(std::move(input)) {}
 
-void Parser::open() {
+void Parser::SetError(ErrorCode code, const std::string& message) {
+  if (error_.ok()) {
+    error_ = Status::Error(code, message);
+  }
+}
+
+std::string Parser::RangeErrorMessage(uint64_t offset, std::size_t len) const {
+  return "读取越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) + " 长度 " +
+         std::to_string(len) + "（预读块起点 " + std::to_string(block_.start) +
+         "，块大小 " + std::to_string(block_.data.size()) + "）";
+}
+
+Status Parser::open() {
+  if (!error_.ok()) {
+    return error_;
+  }
   if (file_.is_open()) {
-    return;
+    return Status::Ok();
   }
   // 必须显式带 in：显式传入 mode 会覆盖 fstream 的默认 in|out
   file_.open(input_, std::ios::in | std::ios::binary);
   if (!file_) {
-    throw std::runtime_error("Failed to open file: " + input_);
+    SetError(ErrorCode::kIoError, "无法打开输入文件: " + input_);
+    return error_;
   }
   // tellg 只有在文件末尾才能拿到文件大小
   file_.seekg(0, std::ios::end);
   const std::streamoff end = file_.tellg();
   if (end < 0) {
-    throw std::runtime_error("Failed to determine file size: " + input_);
+    SetError(ErrorCode::kIoError, "无法读取文件大小: " + input_);
+    return error_;
   }
   file_size_ = static_cast<uint64_t>(end);
   file_.seekg(0, std::ios::beg);
+  return Status::Ok();
 }
 
 void Parser::close() {
@@ -52,6 +75,13 @@ void Parser::close() {
 }
 
 std::vector<char> Parser::read_at(uint64_t offset, std::size_t len) {
+  if (!error_.ok()) {
+    return {};
+  }
+  if (!file_.is_open()) {
+    SetError(ErrorCode::kIoError, "文件未打开: " + input_);
+    return {};
+  }
   std::size_t read_len = offset + len > file_size_ ? file_size_ - offset : len;
   std::vector<char> buf(read_len);
   file_.clear();
@@ -62,6 +92,9 @@ std::vector<char> Parser::read_at(uint64_t offset, std::size_t len) {
 }
 
 void Parser::prefetch(uint64_t offset, std::size_t len) {
+  if (!error_.ok()) {
+    return;
+  }
   if (offset < 0 || len <= 0 || offset >= file_size_) {
     return;
   }
@@ -72,29 +105,44 @@ void Parser::prefetch(uint64_t offset, std::size_t len) {
 }
 
 std::vector<char> Parser::read_bytes(uint64_t offset, std::size_t len) {
+  if (!error_.ok()) {
+    return {};
+  }
   if (offset < 0 || len <= 0 || offset >= file_size_) {
-    throw ("Invalid offset or len");
+    SetError(ErrorCode::kParseError, RangeErrorMessage(offset, len));
+    return {};
   }
   uint64_t rel = offset - block_.start;
   if (rel < 0 || rel + len > block_.data.size()) {
-    throw ("Invalid offset or len");
+    SetError(ErrorCode::kParseError, RangeErrorMessage(offset, len));
+    return {};
   }
 
   return std::vector<char>(block_.data.begin() + rel, block_.data.begin() + rel + len);
 }
 
 uint8_t Parser::read_uint8(uint64_t offset) {
-  return static_cast<uint8_t>(read_bytes(offset, 1)[0]);
+  const std::vector<char> buf = read_bytes(offset, 1);
+  if (buf.size() != 1) {
+    return 0;
+  }
+  return static_cast<uint8_t>(buf[0]);
 }
 
 uint16_t Parser::read_uint16(uint64_t offset) {
   const std::vector<char> buf = read_bytes(offset, 2);
+  if (buf.size() != 2) {
+    return 0;
+  }
   return static_cast<uint16_t>(static_cast<uint32_t>(static_cast<uint8_t>(buf[0])) * 0x100 +
                                static_cast<uint32_t>(static_cast<uint8_t>(buf[1])));
 }
 
 uint32_t Parser::read_uint32(uint64_t offset) {
   const std::vector<char> buf = read_bytes(offset, 4);
+  if (buf.size() != 4) {
+    return 0;
+  }
   return static_cast<uint32_t>(static_cast<uint8_t>(buf[0])) * 0x1000000 +
          static_cast<uint32_t>(static_cast<uint8_t>(buf[1])) * 0x10000 +
          static_cast<uint32_t>(static_cast<uint8_t>(buf[2])) * 0x100 +
@@ -102,12 +150,17 @@ uint32_t Parser::read_uint32(uint64_t offset) {
 }
 
 uint64_t Parser::read_uint64(uint64_t offset) {
+  if (!error_.ok()) {
+    return 0;
+  }
   // 前置校验一次，避免 read_bytes 内部反复检查
   if (offset > file_size_ || file_size_ - offset < 8) {
-    throw std::out_of_range("read_uint64: out of range");
+    SetError(ErrorCode::kParseError, RangeErrorMessage(offset, 8));
+    return 0;
   }
   if (offset < block_.start || offset - block_.start + 8 > block_.data.size()) {
-    throw std::out_of_range("read_uint64: outside block");
+    SetError(ErrorCode::kParseError, RangeErrorMessage(offset, 8));
+    return 0;
   }
 
   const uint8_t* p = reinterpret_cast<const uint8_t*>(block_.data.data()) +
@@ -131,6 +184,9 @@ int32_t Parser::read_int32(uint64_t offset) {
 
 std::string Parser::read_four_char_code(uint64_t offset) {
   std::vector<char> buf = read_bytes(offset, 4);
+  if (buf.size() != 4) {
+    return "";
+  }
   return std::string(buf.begin(), buf.end());
 }
 
@@ -145,6 +201,9 @@ std::string Parser::decode_language(uint16_t lang) {
 }
 
 std::string Parser::read_cstring(uint64_t offset, uint64_t max_len) {
+  if (!error_.ok()) {
+    return "";
+  }
   const uint64_t end = std::min(offset + max_len, file_size_);
   if (end <= offset) {
     return "";
@@ -154,33 +213,47 @@ std::string Parser::read_cstring(uint64_t offset, uint64_t max_len) {
   return std::string(bytes.begin(), zero);  // 没有 NUL 时 zero == end()，即整段
 }
 
-BoxHeader Parser::read_box_header(uint64_t offset) {
+Status Parser::read_box_header(uint64_t offset, BoxHeader& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(offset, BoxHeaderPeekSize);
   BoxHeader header;
   uint32_t size = read_uint32(offset);
   std::string type = read_four_char_code(offset + 4);
   std::cout << "Box size: " << size << ", type: " << type << std::endl;
+  if (!error_.ok()) {
+    return error_;
+  }
   header.size = size;
   header.type = type;
   header.offset = offset;
   if (size == 1) {
     uint64_t size_64 = read_uint64(offset + 8);
+    if (!error_.ok()) {
+      return error_;
+    }
     header.header_size = 16;
     uint64_t data_start = offset + header.header_size;
     uint64_t data_size = size_64 - header.header_size;
     header.data_start = data_start;
     header.data_size = data_size;
-    return header;
+    out = header;
+    return Status::Ok();
   } else if (size == 0) {
     header.header_size = 8;
     header.size = file_size_ - offset;
     header.data_start = offset + header.header_size;
     header.data_size = header.size - header.header_size;
-    return header;
+    out = header;
+    return Status::Ok();
   }
 
   if (size < DefaultBoxHeaderSize) {
-    throw ("Invalid box size");
+    SetError(ErrorCode::kParseError, "盒子头部非法: 文件 " + input_ + " 偏移 " +
+                                         std::to_string(offset) + " 的 size=" +
+                                         std::to_string(size) + " 小于 8");
+    return error_;
   }
 
   // 普通路径：头部固定 8 字节，数据区从 offset + header_size 开始
@@ -189,81 +262,146 @@ BoxHeader Parser::read_box_header(uint64_t offset) {
     // uuid box：type 之后还有 16 字节 usertype，属于扩展头部
     const uint64_t uuid_header_size = header_size + 16;
     if (size < uuid_header_size) {
-      throw ("Invalid uuid box size");
+      SetError(ErrorCode::kParseError, "uuid 盒子头部非法: 文件 " + input_ + " 偏移 " +
+                                           std::to_string(offset) + " 的 size=" +
+                                           std::to_string(size) + " 小于 24");
+      return error_;
     }
     std::vector<char> user_type = read_bytes(offset + header_size, 16);
+    if (!error_.ok()) {
+      return error_;
+    }
     header.user_type = std::string(user_type.begin(), user_type.end());
     header_size = uuid_header_size;
   }
   header.header_size = header_size;
   header.data_start = offset + header_size;
   header.data_size = size - header_size;
-  return header;
+  out = header;
+  return Status::Ok();
 }
 
-std::vector<BoxHeader> Parser::parse_box_headers(uint64_t offset, uint64_t end) {
+Status Parser::parse_box_headers(uint64_t offset, uint64_t end,
+                                 std::vector<BoxHeader>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   std::vector<BoxHeader> headers;
   uint64_t pos = offset;
   while (pos + 8 <= end) {
-    BoxHeader header = read_box_header(pos);
+    BoxHeader header;
+    const Status status = read_box_header(pos, header);
+    if (!status.ok()) {
+      return status;
+    }
     if (header.size < 8) {
       break;  // 异常 size，防止死循环
     }
     headers.push_back(header);
     pos += header.size;
   }
-  return headers;
-}
-
-std::vector<BoxHeader> Parser::parse_box_headers() {
-  if (headers_.empty()) {
-    headers_ = parse_box_headers(0, file_size_);
+  if (!error_.ok()) {
+    return error_;
   }
-  return headers_;
+  out = std::move(headers);
+  return Status::Ok();
 }
 
-std::optional<BoxHeader> Parser::find_child(BoxHeader& parent, std::string type) {
-  std::vector<BoxHeader> children =
-      parse_box_headers(parent.data_start, parent.data_start + parent.data_size);
+Status Parser::parse_box_headers(std::vector<BoxHeader>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
+  if (headers_.empty()) {
+    std::vector<BoxHeader> parsed;
+    const Status status = parse_box_headers(0, file_size_, parsed);
+    if (!status.ok()) {
+      return status;
+    }
+    headers_ = std::move(parsed);
+  }
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = headers_;
+  return Status::Ok();
+}
+
+Status Parser::find_child(BoxHeader& parent, const std::string& type,
+                          std::optional<BoxHeader>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
+  std::vector<BoxHeader> children;
+  const Status status =
+      parse_box_headers(parent.data_start, parent.data_start + parent.data_size, children);
+  if (!status.ok()) {
+    return status;
+  }
   for (auto& child : children) {
     if (child.type == type) {
-      return child;
+      out = child;
+      return Status::Ok();
     }
   }
-  return std::nullopt;
+  out = std::nullopt;
+  return Status::Ok();
 }
 
-std::vector<BoxHeader> Parser::find_children(BoxHeader& parent, std::string type) {
-  std::vector<BoxHeader> children =
-      parse_box_headers(parent.data_start, parent.data_start + parent.data_size);
+Status Parser::find_children(BoxHeader& parent, const std::string& type,
+                             std::vector<BoxHeader>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
+  std::vector<BoxHeader> children;
+  const Status status =
+      parse_box_headers(parent.data_start, parent.data_start + parent.data_size, children);
+  if (!status.ok()) {
+    return status;
+  }
   std::vector<BoxHeader> result;
   for (const auto& child : children) {
     if (child.type == type) {
       result.push_back(child);
     }
   }
-  return result;
+  out = std::move(result);
+  return Status::Ok();
 }
 
-std::string Parser::parse_ftyp(BoxHeader& box) {
-  prefetch(box.data_start, box.data_size);
-  if (box.data_start + 4 > file_size_) {
-    throw ("Invalid box size");
+Status Parser::parse_ftyp(BoxHeader& box, std::string& out) {
+  if (!error_.ok()) {
+    return error_;
   }
-  return read_four_char_code(box.data_start);
-}
-
-std::vector<ElstEntry> Parser::parse_elst(BoxHeader& box) {
   prefetch(box.data_start, box.data_size);
   if (box.data_start + 4 > file_size_) {
-    throw ("Invalid box size");
+    SetError(ErrorCode::kParseError,
+             BoxRangeMessage(input_, "ftyp", box.data_start, file_size_));
+    return error_;
+  }
+  std::string brand = read_four_char_code(box.data_start);
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(brand);
+  return Status::Ok();
+}
+
+Status Parser::parse_elst(BoxHeader& box, std::vector<ElstEntry>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
+  prefetch(box.data_start, box.data_size);
+  if (box.data_start + 4 > file_size_) {
+    SetError(ErrorCode::kParseError,
+             BoxRangeMessage(input_, "elst", box.data_start, file_size_));
+    return error_;
   }
   uint8_t version = read_uint8(box.data_start);
   uint32_t channel_count = read_uint32(box.data_start + 4);
   std::vector<ElstEntry> result;
   // version + flags
   uint64_t pos = box.data_start + 8;
-  for (uint32_t i = 0; i < channel_count; i++) {
+  for (uint32_t i = 0; i < channel_count && error_.ok(); i++) {
     ElstEntry entry;
 
     if (version == 1) {
@@ -285,13 +423,22 @@ std::vector<ElstEntry> Parser::parse_elst(BoxHeader& box) {
     pos += 2;
     result.push_back(entry);
   }
-  return result;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(result);
+  return Status::Ok();
 }
 
-Mdhd Parser::parse_mdhd(BoxHeader& box) {
+Status Parser::parse_mdhd(BoxHeader& box, Mdhd& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   if (box.data_start + 4 > file_size_) {
-    throw ("Invalid box size");
+    SetError(ErrorCode::kParseError,
+             BoxRangeMessage(input_, "mdhd", box.data_start, file_size_));
+    return error_;
   }
   Mdhd mdhd;
   mdhd.version = read_uint8(box.data_start);
@@ -325,13 +472,22 @@ Mdhd Parser::parse_mdhd(BoxHeader& box) {
   if (mdhd.timescale > 0) {
     mdhd.duration_seconds = static_cast<double>(mdhd.duration) / mdhd.timescale;
   }
-  return mdhd;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(mdhd);
+  return Status::Ok();
 }
 
-Hdlr Parser::parse_hdlr(BoxHeader& box) {
+Status Parser::parse_hdlr(BoxHeader& box, Hdlr& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   if (box.data_start + 4 > file_size_) {
-    throw ("Invalid box size");
+    SetError(ErrorCode::kParseError,
+             BoxRangeMessage(input_, "hdlr", box.data_start, file_size_));
+    return error_;
   }
   Hdlr hdlr;
   uint64_t pos = box.data_start;
@@ -340,18 +496,24 @@ Hdlr Parser::parse_hdlr(BoxHeader& box) {
   pos += 4;
   pos += 12; // reserved
   hdlr.name = read_cstring(pos, box.data_start + box.data_size - pos);
- 
-  return hdlr;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(hdlr);
+  return Status::Ok();
 }
 
 
-std::vector<SttsEntry> Parser::parse_stts(BoxHeader &box) {
+Status Parser::parse_stts(BoxHeader &box, std::vector<SttsEntry>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   uint64_t pos = box.data_start + 4;
   uint32_t sample_count = read_uint32(pos);
   pos += 4;
   std::vector<SttsEntry> stts_entries;
-  for (uint32_t i = 0; i < sample_count; i++) {
+  for (uint32_t i = 0; i < sample_count && error_.ok(); i++) {
     SttsEntry stts;
     stts.sample_count = read_uint32(pos);
     pos += 4;
@@ -359,16 +521,23 @@ std::vector<SttsEntry> Parser::parse_stts(BoxHeader &box) {
     pos += 4;
     stts_entries.push_back(stts);
   }
-  return stts_entries;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(stts_entries);
+  return Status::Ok();
 }
 
-std::vector<StscEntry> Parser::parse_stsc(BoxHeader &box) {
+Status Parser::parse_stsc(BoxHeader &box, std::vector<StscEntry>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   uint64_t pos = box.data_start + 4;
   uint32_t sample_count = read_uint32(pos);
   pos += 4;
   std::vector<StscEntry> stsc_entries;
-  for (uint32_t i = 0; i < sample_count; i++) {
+  for (uint32_t i = 0; i < sample_count && error_.ok(); i++) {
     StscEntry stsc;
     stsc.first_chunk = read_uint32(pos);
     pos += 4;
@@ -378,10 +547,17 @@ std::vector<StscEntry> Parser::parse_stsc(BoxHeader &box) {
     pos += 4;
     stsc_entries.push_back(stsc);
   }
-  return stsc_entries;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(stsc_entries);
+  return Status::Ok();
 }
 
-StszEntry Parser::parse_stsz(BoxHeader &box) {
+Status Parser::parse_stsz(BoxHeader &box, StszEntry& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   uint64_t pos = box.data_start + 4;
   uint32_t sample_size = read_uint32(pos);
@@ -392,58 +568,89 @@ StszEntry Parser::parse_stsz(BoxHeader &box) {
   stsz.sample_size = sample_size;
   stsz.sample_count = sample_count;
   if (sample_size == 0) {
-    
-    return stsz;
+    if (!error_.ok()) {
+      return error_;
+    }
+    out = std::move(stsz);
+    return Status::Ok();
   }
   std::vector<uint32_t> entry_sizes;
-  for (uint32_t i = 0; i < sample_count; i++) {
+  for (uint32_t i = 0; i < sample_count && error_.ok(); i++) {
     entry_sizes.push_back(read_uint32(pos));
     pos += 4;
   }
+  if (!error_.ok()) {
+    return error_;
+  }
   stsz.entry_sizes = entry_sizes;
-  return stsz;
+  out = std::move(stsz);
+  return Status::Ok();
 }
 
-std::vector<uint32_t> Parser::parse_stco(BoxHeader &box) {
+Status Parser::parse_stco(BoxHeader &box, std::vector<uint32_t>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   uint64_t pos = box.data_start + 4;
   uint32_t sample_count = read_uint32(pos);
   pos += 4;
   std::vector<uint32_t> samples;
-  for (uint32_t i = 0; i < sample_count; i++) {
+  for (uint32_t i = 0; i < sample_count && error_.ok(); i++) {
     samples.push_back(read_uint32(pos));
     pos += 4;
   }
-  return samples;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(samples);
+  return Status::Ok();
 }
 
-std::vector<uint64_t> Parser::parse_co64(BoxHeader &box) {
+Status Parser::parse_co64(BoxHeader &box, std::vector<uint64_t>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   uint64_t pos = box.data_start + 4;
   uint32_t sample_count = read_uint32(pos);
   pos += 4;
   std::vector<uint64_t> samples;
-  for (uint32_t i = 0; i < sample_count; i++) {
+  for (uint32_t i = 0; i < sample_count && error_.ok(); i++) {
     samples.push_back(read_uint64(pos));
     pos += 8;
   }
-  return samples;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(samples);
+  return Status::Ok();
 }
 
-std::vector<uint32_t> Parser::parse_stss(BoxHeader &box) {
+Status Parser::parse_stss(BoxHeader &box, std::vector<uint32_t>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   uint64_t pos = box.data_start + 4;
   uint32_t sample_count = read_uint32(pos);
   pos += 4;
   std::vector<uint32_t> samples;
-  for (uint32_t i = 0; i < sample_count; i++) {
+  for (uint32_t i = 0; i < sample_count && error_.ok(); i++) {
     samples.push_back(read_uint32(pos));
     pos += 4;
   }
-  return samples;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(samples);
+  return Status::Ok();
 }
 
-Trex Parser::parse_trex(BoxHeader &box) {
+Status Parser::parse_trex(BoxHeader &box, Trex& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   uint64_t pos = box.data_start + 4;
   Trex trex;
@@ -456,11 +663,17 @@ Trex Parser::parse_trex(BoxHeader &box) {
   trex.default_sample_size = read_uint32(pos);
   pos += 4;
   trex.default_sample_flags = read_uint32(pos);
- 
-  return trex;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(trex);
+  return Status::Ok();
 }
 
-Tkhd Parser::parse_tkhd(BoxHeader &box) {
+Status Parser::parse_tkhd(BoxHeader &box, Tkhd& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   Tkhd tkhd;
   uint64_t pos = box.data_start;
@@ -507,10 +720,17 @@ Tkhd Parser::parse_tkhd(BoxHeader &box) {
   tkhd.width = read_uint32(pos) / 65536;
   pos += 4;
   tkhd.height = read_uint32(pos) / 65536;
-  return tkhd;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(tkhd);
+  return Status::Ok();
 }
 
-Mvhd Parser::parse_mvhd(BoxHeader& box) {
+Status Parser::parse_mvhd(BoxHeader& box, Mvhd& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   Mvhd mvhd;
   uint64_t pos = box.data_start;
@@ -553,82 +773,233 @@ Mvhd Parser::parse_mvhd(BoxHeader& box) {
   if (mvhd.time_scale > 0) {
     mvhd.duration_seconds = mvhd.duration / mvhd.time_scale;
   }
-  return mvhd;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(mvhd);
+  return Status::Ok();
 }
 
-Trak Parser::parse_trak(BoxHeader& box) {
+Status Parser::parse_trak(BoxHeader& box, Trak& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   Trak trak;
-
-  if (auto tkhd = find_child(box, "tkhd")) {
-    trak.tkhd = parse_tkhd(*tkhd);
+  std::optional<BoxHeader> child;
+  Status status = find_child(box, "tkhd", child);
+  if (!status.ok()) {
+    return status;
+  }
+  if (child) {
+    Tkhd tkhd;
+    status = parse_tkhd(*child, tkhd);
+    if (!status.ok()) {
+      return status;
+    }
+    trak.tkhd = std::move(tkhd);
   }
 
   // trak → edts → elst
-  if (auto edts = find_child(box, "edts")) {
-    if (auto elst = find_child(*edts, "elst")) {
-      trak.edts.elst = parse_elst(*elst);
+  status = find_child(box, "edts", child);
+  if (!status.ok()) {
+    return status;
+  }
+  if (child) {
+    std::optional<BoxHeader> elst;
+    status = find_child(*child, "elst", elst);
+    if (!status.ok()) {
+      return status;
+    }
+    if (elst) {
+      std::vector<ElstEntry> entries;
+      status = parse_elst(*elst, entries);
+      if (!status.ok()) {
+        return status;
+      }
+      trak.edts.elst = std::move(entries);
     }
   }
 
   // trak → mdia → mdhd / hdlr / minf → stbl
-  if (auto mdia = find_child(box, "mdia")) {
-    if (auto mdhd = find_child(*mdia, "mdhd")) {
-      trak.mdia.mdhd = parse_mdhd(*mdhd);
+  status = find_child(box, "mdia", child);
+  if (!status.ok()) {
+    return status;
+  }
+  if (child) {
+    std::optional<BoxHeader> mdia = child;
+    std::optional<BoxHeader> sub;
+    status = find_child(*mdia, "mdhd", sub);
+    if (!status.ok()) {
+      return status;
     }
-    if (auto hdlr = find_child(*mdia, "hdlr")) {
-      trak.mdia.hdlr = parse_hdlr(*hdlr);
+    if (sub) {
+      Mdhd mdhd;
+      status = parse_mdhd(*sub, mdhd);
+      if (!status.ok()) {
+        return status;
+      }
+      trak.mdia.mdhd = std::move(mdhd);
     }
-    if (auto minf = find_child(*mdia, "minf")) {
-      if (auto stbl = find_child(*minf, "stbl")) {
+    status = find_child(*mdia, "hdlr", sub);
+    if (!status.ok()) {
+      return status;
+    }
+    if (sub) {
+      Hdlr hdlr;
+      status = parse_hdlr(*sub, hdlr);
+      if (!status.ok()) {
+        return status;
+      }
+      trak.mdia.hdlr = std::move(hdlr);
+    }
+    status = find_child(*mdia, "minf", sub);
+    if (!status.ok()) {
+      return status;
+    }
+    if (sub) {
+      std::optional<BoxHeader> minf = sub;
+      std::optional<BoxHeader> stbl;
+      status = find_child(*minf, "stbl", stbl);
+      if (!status.ok()) {
+        return status;
+      }
+      if (stbl) {
         Stbl& data = trak.mdia.minf.stbl;
-        if (auto child = find_child(*stbl, "stts")) {
-          data.stts = parse_stts(*child);
+        std::optional<BoxHeader> track_child;
+        status = find_child(*stbl, "stts", track_child);
+        if (!status.ok()) {
+          return status;
         }
-        if (auto child = find_child(*stbl, "stsc")) {
-          data.stsc = parse_stsc(*child);
+        if (track_child) {
+          status = parse_stts(*track_child, data.stts);
+          if (!status.ok()) {
+            return status;
+          }
         }
-        if (auto child = find_child(*stbl, "stsz")) {
-          data.stsz = parse_stsz(*child);
+        status = find_child(*stbl, "stsc", track_child);
+        if (!status.ok()) {
+          return status;
         }
-        if (auto child = find_child(*stbl, "stco")) {
-          data.stco = parse_stco(*child);
+        if (track_child) {
+          status = parse_stsc(*track_child, data.stsc);
+          if (!status.ok()) {
+            return status;
+          }
         }
-        if (auto child = find_child(*stbl, "co64")) {
-          data.co64 = parse_co64(*child);
+        status = find_child(*stbl, "stsz", track_child);
+        if (!status.ok()) {
+          return status;
         }
-        if (auto child = find_child(*stbl, "stss")) {
-          data.stss = parse_stss(*child);
+        if (track_child) {
+          status = parse_stsz(*track_child, data.stsz);
+          if (!status.ok()) {
+            return status;
+          }
+        }
+        status = find_child(*stbl, "stco", track_child);
+        if (!status.ok()) {
+          return status;
+        }
+        if (track_child) {
+          status = parse_stco(*track_child, data.stco);
+          if (!status.ok()) {
+            return status;
+          }
+        }
+        status = find_child(*stbl, "co64", track_child);
+        if (!status.ok()) {
+          return status;
+        }
+        if (track_child) {
+          status = parse_co64(*track_child, data.co64);
+          if (!status.ok()) {
+            return status;
+          }
+        }
+        status = find_child(*stbl, "stss", track_child);
+        if (!status.ok()) {
+          return status;
+        }
+        if (track_child) {
+          status = parse_stss(*track_child, data.stss);
+          if (!status.ok()) {
+            return status;
+          }
         }
       }
     }
   }
-  return trak;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(trak);
+  return Status::Ok();
 }
 
-Moov Parser::parse_moov(BoxHeader& box) {
+Status Parser::parse_moov(BoxHeader& box, Moov& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   Moov moov;
   std::cout << "moov: " << box.type << std::endl;
-  if (auto mvhd = find_child(box, "mvhd")) {
+  std::optional<BoxHeader> mvhd;
+  Status status = find_child(box, "mvhd", mvhd);
+  if (!status.ok()) {
+    return status;
+  }
+  if (mvhd) {
     std::cout << "mvhd: " << mvhd->type << std::endl;
-    moov.mvhd = parse_mvhd(*mvhd);
+    Mvhd parsed_mvhd;
+    status = parse_mvhd(*mvhd, parsed_mvhd);
+    if (!status.ok()) {
+      return status;
+    }
+    moov.mvhd = std::move(parsed_mvhd);
   }
-  for (BoxHeader& trak_box : find_children(box, "trak")) {
-    moov.trak.push_back(parse_trak(trak_box));
+  std::vector<BoxHeader> trak_boxes;
+  status = find_children(box, "trak", trak_boxes);
+  if (!status.ok()) {
+    return status;
   }
-  return moov;
+  for (BoxHeader& trak_box : trak_boxes) {
+    Trak trak;
+    status = parse_trak(trak_box, trak);
+    if (!status.ok()) {
+      return status;
+    }
+    moov.trak.push_back(std::move(trak));
+  }
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(moov);
+  return Status::Ok();
 }
 
-std::optional<BoxHeader> Parser::get_moov() {
-  std::vector<BoxHeader> boxes = parse_box_headers();
+Status Parser::get_moov(std::optional<BoxHeader>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
+  std::vector<BoxHeader> boxes;
+  const Status status = parse_box_headers(boxes);
+  if (!status.ok()) {
+    return status;
+  }
   auto moov_box = std::find_if(boxes.begin(), boxes.end(), [](const auto& box) { return box.type == "moov"; });
 
   if (moov_box != boxes.end()) {
-    return *moov_box;
+    out = *moov_box;
+  } else {
+    out = std::nullopt;
   }
-  return std::nullopt;
+  return Status::Ok();
 }
 
-std::vector<SampleEntry> Parser::parse_stsd(BoxHeader& box, const std::string& handler_type) {
+Status Parser::parse_stsd(BoxHeader& box, const std::string& handler_type,
+                          std::vector<SampleEntry>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
   prefetch(box.data_start, box.data_size);
   std::vector<SampleEntry> entries;
   const uint64_t end = box.data_start + box.data_size;
@@ -686,59 +1057,121 @@ std::vector<SampleEntry> Parser::parse_stsd(BoxHeader& box, const std::string& h
     entries.push_back(std::move(entry));
     pos = entry_data_end;
   }
-  return entries;
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = std::move(entries);
+  return Status::Ok();
 }
 
-std::optional<VideoCodec> Parser::get_video_codec() {
-  auto moov_box = get_moov();
+Status Parser::get_video_codec(std::optional<VideoCodec>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
+  std::optional<BoxHeader> moov_box;
+  Status status = get_moov(moov_box);
+  if (!status.ok()) {
+    return status;
+  }
   if (!moov_box) {
-    return std::nullopt;
+    out = std::nullopt;
+    return Status::Ok();
   }
 
-  auto trak_boxes = find_children(*moov_box, "trak");
+  std::vector<BoxHeader> trak_boxes;
+  status = find_children(*moov_box, "trak", trak_boxes);
+  if (!status.ok()) {
+    return status;
+  }
   if (trak_boxes.empty()) {
-    return std::nullopt;
+    out = std::nullopt;
+    return Status::Ok();
   }
   for (BoxHeader& trak_box : trak_boxes) {
-    auto mdia = find_child(trak_box, "mdia");
+    std::optional<BoxHeader> mdia;
+    status = find_child(trak_box, "mdia", mdia);
+    if (!status.ok()) {
+      return status;
+    }
     if (!mdia) {
       continue;
     }
-    auto hldr_box = find_child(*mdia, "hdlr");
+    std::optional<BoxHeader> hldr_box;
+    status = find_child(*mdia, "hdlr", hldr_box);
+    if (!status.ok()) {
+      return status;
+    }
     if (!hldr_box) {
       continue;
     }
-    auto hdlr = parse_hdlr(*hldr_box);
+    Hdlr hdlr;
+    status = parse_hdlr(*hldr_box, hdlr);
+    if (!status.ok()) {
+      return status;
+    }
     if (hdlr.type != "vide") {
       continue;
     }
-    auto minf_box = find_child(*mdia, "minf");
+    std::optional<BoxHeader> minf_box;
+    status = find_child(*mdia, "minf", minf_box);
+    if (!status.ok()) {
+      return status;
+    }
     if (!minf_box) {
       continue;
     }
-    auto stbl_box = find_child(*minf_box, "stbl");
+    std::optional<BoxHeader> stbl_box;
+    status = find_child(*minf_box, "stbl", stbl_box);
+    if (!status.ok()) {
+      return status;
+    }
     if (!stbl_box) {
       continue;
     }
-    auto stsd_box = find_child(*stbl_box, "stsd");
+    std::optional<BoxHeader> stsd_box;
+    status = find_child(*stbl_box, "stsd", stsd_box);
+    if (!status.ok()) {
+      return status;
+    }
     if (!stsd_box) {
       continue;
     }
-    const std::vector<SampleEntry> stsd = parse_stsd(*stsd_box, "vide");
+    std::vector<SampleEntry> stsd;
+    status = parse_stsd(*stsd_box, "vide", stsd);
+    if (!status.ok()) {
+      return status;
+    }
     if (stsd.empty()) {
       continue;
     }
     const SampleEntry& entry = stsd.front();
 
-    auto mdhd_box = find_child(*mdia, "mdhd");
+    std::optional<BoxHeader> mdhd_box;
+    status = find_child(*mdia, "mdhd", mdhd_box);
+    if (!status.ok()) {
+      return status;
+    }
     if (!mdhd_box) {
       continue;
     }
-    const Mdhd mdhd = parse_mdhd(*mdhd_box);
+    Mdhd mdhd;
+    status = parse_mdhd(*mdhd_box, mdhd);
+    if (!status.ok()) {
+      return status;
+    }
 
-    auto stts_box = find_child(*stbl_box, "stts");
-    const std::vector<SttsEntry> stts =
-        stts_box ? parse_stts(*stts_box) : std::vector<SttsEntry>{};
+    std::optional<BoxHeader> stts_box;
+    status = find_child(*stbl_box, "stts", stts_box);
+    if (!status.ok()) {
+      return status;
+    }
+    std::vector<SttsEntry> stts;
+    if (stts_box) {
+      status = parse_stts(*stts_box, stts);
+      if (!status.ok()) {
+        return status;
+      }
+    }
     const uint32_t frame_count = std::accumulate(
         stts.begin(), stts.end(), 0u,
         [](uint32_t acc, const SttsEntry& x) { return acc + x.sample_count; });
@@ -757,7 +1190,11 @@ std::optional<VideoCodec> Parser::get_video_codec() {
 
     const CodecConfig& config = entry.codec_config;
     if (config.type.empty()) {
-      return codec;
+      if (!error_.ok()) {
+        return error_;
+      }
+      out = codec;
+      return Status::Ok();
     }
     if (config.type == "avcC" && config.data.size() >= 4) {
       // configurationVersion(1) + AVCProfileIndication(1) + compat(1) + AVCLevelIndication(1)
@@ -768,9 +1205,14 @@ std::optional<VideoCodec> Parser::get_video_codec() {
       codec.profile = static_cast<uint8_t>(config.data[1]) & 0x1f;
       codec.level = static_cast<uint8_t>(config.data[12]);
     }
-    return codec;
+    if (!error_.ok()) {
+      return error_;
+    }
+    out = codec;
+    return Status::Ok();
   }
-  return std::nullopt;
+  out = std::nullopt;
+  return Status::Ok();
 }
 
 

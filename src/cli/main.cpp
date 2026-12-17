@@ -61,14 +61,33 @@ int FailUsage(std::string_view detail) {
 int RunProbe(const std::filesystem::path& input) {
   std::cout << "开始探查文件: " << input.string() << std::endl;
   videobox::Parser parser(input);
-  parser.open();
-  std::vector<videobox::BoxHeader> boxes = parser.parse_box_headers();
+  const auto open_status = parser.open();
+  if (!open_status.ok()) {
+    return Fail(open_status);
+  }
+  std::vector<videobox::BoxHeader> boxes;
+  const auto headers_status = parser.parse_box_headers(boxes);
+  if (!headers_status.ok()) {
+    return Fail(headers_status);
+  }
   std::cout << "总 box 数量: " << boxes.size() << std::endl;
-  auto moov_box = parser.get_moov();
+  std::optional<videobox::BoxHeader> moov_box;
+  const auto moov_status = parser.get_moov(moov_box);
+  if (!moov_status.ok()) {
+    return Fail(moov_status);
+  }
   if (moov_box.has_value()) {
     std::cout << "moov: " << moov_box->type << std::endl;
-    videobox::Moov moov = parser.parse_moov(*moov_box);
-    auto codec = parser.get_video_codec();
+    videobox::Moov moov;
+    const auto parse_status = parser.parse_moov(*moov_box, moov);
+    if (!parse_status.ok()) {
+      return Fail(parse_status);
+    }
+    std::optional<videobox::VideoCodec> codec;
+    const auto codec_status = parser.get_video_codec(codec);
+    if (!codec_status.ok()) {
+      return Fail(codec_status);
+    }
     if (codec.has_value()) {
        std::cout << "视频编码器: " << codec.value().format << " " << codec->codec << " " << codec.value().width << "x" << codec.value().height << "n";
     }

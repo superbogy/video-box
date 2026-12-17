@@ -29,7 +29,7 @@ ctest --test-dir build --output-on-failure   # 测试
 | --- | --- |
 | `include/videobox/*.h` | 公开 API（会被安装），修改需保持向后兼容并补注释 |
 | `src/core/mp4.h` | 内部盒子解析工具：大端读写、FourCC、内存/流式盒子遍历。头文件形式，不对外暴露 |
-| `src/core/parser.cpp` | `Parser`：按需读取盒头并解析 `ftyp/mvhd/trak/tkhd/edts/mdia/mdhd/hdlr/minf/stbl/stsd/stts/stsc/stsz/stss/stco/co64/elst/trex/udta/meta/ilst` 等结构 |
+| `src/core/parser.cpp` | `Parser`：按需读取盒头并解析 `ftyp/mvhd/trak/tkhd/edts/mdia/mdhd/hdlr/minf/stbl/stsd/stts/stsc/stsz/stss/stco/co64/elst/trex` 等结构 |
 | `src/core/probe.cpp` | `ProbeMedia`：`ftyp/mvhd/trak/tkhd/mdhd/hdlr/stsd/stts/udta/meta/ilst` |
 | `src/core/cover.cpp` | `ExtractCover`：只读取 `udta/meta/ilst/covr` 内嵌封面；没有内嵌封面返回 `kUnsupportedFormat`，无首帧回退 |
 | `src/core/faststart.cpp` | `ApplyFaststart`：顶层盒子重排 + `stco/co64` 偏移重写 |

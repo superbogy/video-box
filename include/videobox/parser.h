@@ -99,21 +99,30 @@ class Parser {
   std::string decode_language(uint16_t lang);
 
   /**
-   * 读取 offset 处的 Box 头部。
+   * 读取 offset 处的 Box 头部，以文件大小为边界。
+   *
+   * size 字段按原始语义处理：size == 1 时读取 16 字节头部与 64 位 largesize，
+   * 要求 largesize >= 16 且不超出文件；size == 0 表示延伸到文件尾，data_size 按
+   * 64 位计算（BoxHeader::size 仅为 uint32_t 饱和值，不得用于计算盒总大小）。
    *
    * @param offset 头部起始文件偏移
    * @param out    输出参数，成功时写入解析结果
-   * @returns Ok 表示成功；失败返回 kParseError，消息包含输入文件路径、偏移与盒名
+   * @returns Ok 表示成功；失败返回 kParseError，消息包含输入文件路径、偏移与 size
    * 不抛出异常，错误通过 Status 返回
    */
   Status read_box_header(uint64_t offset, BoxHeader& out);
   /**
-   * 逐个读取 [offset, end) 区间内的 Box 头部。
+   * 逐个读取 [offset, end) 区间内的 Box 头部，以 end 为边界。
+   *
+   * size == 0 在子盒场景表示延伸到 end；size == 1 使用 16 字节头部与 largesize，
+   * 要求 largesize >= 16 且不超出 end；普通盒要求 size >= 8 且不超出 end。
+   * 畸形/越界盒若前面已解析到有效盒则停止扫描并返回 Ok（out 为已解析前缀），
+   * 若首个盒即畸形/越界则返回 kParseError；不足 8 字节残余同样停止扫描。
    *
    * @param offset 区间起始文件偏移
    * @param end    区间结束文件偏移
    * @param out    输出参数，成功时写入解析到的头部列表
-   * @returns Ok 表示成功；失败返回 kParseError（或首个失败点的错误）
+   * @returns Ok 表示成功；首个盒非法时返回 kParseError，消息包含输入文件路径与偏移
    * 不抛出异常，错误通过 Status 返回
    */
   Status parse_box_headers(uint64_t offset, uint64_t end, std::vector<BoxHeader>& out);

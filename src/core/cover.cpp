@@ -30,7 +30,7 @@ const char* MimeTypeFor(std::uint32_t data_type) {
 }
 
 std::uint64_t BoxTotalSize(const BoxHeader& box) {
-  return box.data_start + box.data_size - box.offset;
+  return box.header_size + box.data_size;
 }
 
 // 从 covr 的 data 子盒中取出图片字节；解析错误按“未找到”处理。

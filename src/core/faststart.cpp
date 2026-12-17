@@ -104,12 +104,12 @@ bool RewriteCo64(Parser& parser, std::vector<char>& moov_data, std::uint64_t moo
 bool RewriteChunkOffsets(Parser& parser, std::vector<char>& moov_data, std::uint64_t moov_offset,
                          BoxHeader& parent, std::uint64_t shift_start, std::uint64_t shift_end,
                          std::uint64_t shift) {
+  const std::uint64_t children_end = parent.data_start + parent.data_size;
   std::vector<BoxHeader> children;
-  if (!parser
-           .parse_box_headers(parent.data_start, parent.data_start + parent.data_size, children)
-           .ok()) {
+  if (!parser.parse_box_headers(parent.data_start, children_end, children).ok()) {
     return false;
   }
+  std::uint64_t cursor = parent.data_start;
   for (BoxHeader& box : children) {
     if (box.type == "stco") {
       if (!RewriteStco(parser, moov_data, moov_offset, box, shift_start, shift_end, shift)) {
@@ -125,8 +125,10 @@ bool RewriteChunkOffsets(Parser& parser, std::vector<char>& moov_data, std::uint
         return false;
       }
     }
+    cursor = box.data_start + box.data_size;
   }
-  return true;
+  // 子盒必须恰好消费完父盒数据区，尾部残余或畸形中断视为结构异常
+  return cursor == children_end;
 }
 
 }  // namespace
@@ -181,7 +183,7 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
     return Status::Error(ErrorCode::kUnsupportedFormat,
                          "不是受支持的 MP4/MOV 文件（缺少 moov 或 mdat）");
   }
-  const std::uint64_t moov_size = moov->data_start + moov->data_size - moov->offset;
+  const std::uint64_t moov_size = moov->header_size + moov->data_size;
   if (moov_size < 8 || moov_size > kMaxMoovSize) {
     return Status::Error(ErrorCode::kParseError, "moov 盒子大小异常");
   }

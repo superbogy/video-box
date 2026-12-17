@@ -84,6 +84,58 @@ std::string BuildFaststartMp4(std::uint32_t chunk_offset) {
   return ftyp + mdat + moov;
 }
 
+// 构造 size==1 的 16 字节 largesize 盒头（8 字节 size/type + 8 字节 largesize）。
+std::string MakeLargeBox(const std::string& type, const std::string& payload) {
+  const std::uint64_t size = 16 + payload.size();
+  std::string box("\x00\x00\x00\x01", 4);
+  box += type;
+  for (int shift = 56; shift >= 0; shift -= 8) {
+    box.push_back(static_cast<char>((size >> shift) & 0xFF));
+  }
+  box += payload;
+  return box;
+}
+
+// 构造 moov/udta 使用 largesize 盒头的封面 MP4（内含 meta/ilst/covr/data）。
+std::string BuildCoverLargeMp4(std::uint32_t data_type, const std::string& image_bytes) {
+  const std::string data =
+      MakeBox("data", BigEndianU32(data_type) + BigEndianU32(0) + image_bytes);
+  const std::string covr = MakeBox("covr", data);
+  const std::string ilst = MakeBox("ilst", covr);
+  const std::string meta = MakeBox("meta", std::string(4, '\0') + ilst);
+  const std::string udta = MakeLargeBox("udta", meta);
+  const std::string moov = MakeBox("moov", udta);
+  return MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) + moov;
+}
+
+// 构造 moov/trak 使用 largesize 盒头的 faststart MP4。
+std::string BuildFaststartLargeMp4(std::uint32_t chunk_offset) {
+  const std::string stco =
+      MakeBox("stco", std::string(4, '\0') + BigEndianU32(1) + BigEndianU32(chunk_offset));
+  const std::string stbl = MakeBox("stbl", stco);
+  const std::string minf = MakeBox("minf", stbl);
+  const std::string mdia = MakeBox("mdia", minf);
+  const std::string trak = MakeLargeBox("trak", mdia);
+  const std::string moov = MakeBox("moov", trak);
+  const std::string ftyp = MakeBox("ftyp", std::string("isom") + std::string(4, '\0'));
+  const std::string mdat = MakeBox("mdat", "0123456789abcdef");
+  return ftyp + mdat + moov;
+}
+
+// 构造 stbl 内 stco 之后带 3 字节残余的 faststart MP4。
+std::string BuildFaststartResidualMp4(std::uint32_t chunk_offset) {
+  const std::string stco =
+      MakeBox("stco", std::string(4, '\0') + BigEndianU32(1) + BigEndianU32(chunk_offset));
+  const std::string stbl = MakeBox("stbl", stco + "xyz");
+  const std::string minf = MakeBox("minf", stbl);
+  const std::string mdia = MakeBox("mdia", minf);
+  const std::string trak = MakeBox("trak", mdia);
+  const std::string moov = MakeBox("moov", trak);
+  const std::string ftyp = MakeBox("ftyp", std::string("isom") + std::string(4, '\0'));
+  const std::string mdat = MakeBox("mdat", "0123456789abcdef");
+  return ftyp + mdat + moov;
+}
+
 }  // namespace
 
 int main() {
@@ -525,6 +577,156 @@ int main() {
     const auto status = videobox::ApplyFaststart(fs_in_path, fs_exists_out);
     if (status.ok() || status.code() != videobox::ErrorCode::kInvalidArgument) {
       std::cerr << "输出已存在时未返回 kInvalidArgument\n";
+      return 1;
+    }
+  }
+
+  // Cover 回归用例 4：moov/udta 使用 size==1 的 64 位 largesize 盒头
+  const std::filesystem::path cover_large_path = "/tmp/videobox_smoke_cover_large.mp4";
+  std::filesystem::remove(cover_large_path);
+  const std::string large_jpeg = "\xFF\xD8\xFF\xE0" "largesize-cover";
+  if (!WriteBytes(cover_large_path, BuildCoverLargeMp4(13, large_jpeg))) {
+    std::cerr << "无法写入 largesize 封面样例\n";
+    return 1;
+  }
+  {
+    videobox::CoverImage cover;
+    const auto status = videobox::ExtractCover(cover_large_path, cover);
+    if (!status.ok() || cover.mime_type != "image/jpeg" ||
+        std::string(cover.data.begin(), cover.data.end()) != large_jpeg) {
+      std::cerr << "largesize 封面提取异常\n";
+      return 1;
+    }
+  }
+
+  // Faststart 回归用例 4：moov/trak 使用 size==1 的 64 位 largesize 盒头
+  const std::filesystem::path fs_large_in = "/tmp/videobox_smoke_fs_large_in.mp4";
+  const std::filesystem::path fs_large_out = "/tmp/videobox_smoke_fs_large_out.mp4";
+  std::filesystem::remove(fs_large_in);
+  std::filesystem::remove(fs_large_out);
+  if (!WriteBytes(fs_large_in, BuildFaststartLargeMp4(old_chunk_offset))) {
+    std::cerr << "无法写入 largesize faststart 输入样例\n";
+    return 1;
+  }
+  {
+    const auto status = videobox::ApplyFaststart(fs_large_in, fs_large_out);
+    if (!status.ok() || !std::filesystem::exists(fs_large_out)) {
+      std::cerr << "largesize faststart 重排失败\n";
+      return 1;
+    }
+    videobox::Parser parser(fs_large_out.string());
+    if (!parser.open().ok()) {
+      std::cerr << "largesize faststart 输出打开失败\n";
+      return 1;
+    }
+    std::vector<videobox::BoxHeader> boxes;
+    if (!parser.parse_top_level_boxes(boxes).ok() || boxes.size() != 3 ||
+        boxes[0].type != "ftyp" || boxes[1].type != "moov" || boxes[2].type != "mdat") {
+      std::cerr << "largesize faststart 输出顶层盒子顺序异常\n";
+      return 1;
+    }
+    const std::uint64_t moov_size = boxes[1].header_size + boxes[1].data_size;
+    if (moov_size != 68) {
+      std::cerr << "largesize faststart 输出 moov 大小异常\n";
+      return 1;
+    }
+    std::optional<videobox::BoxHeader> trak;
+    std::optional<videobox::BoxHeader> mdia;
+    std::optional<videobox::BoxHeader> minf;
+    std::optional<videobox::BoxHeader> stbl;
+    std::optional<videobox::BoxHeader> stco;
+    if (!parser.find_child(boxes[1], "trak", trak).ok() || !trak.has_value() ||
+        trak->header_size != 16 || !parser.find_child(*trak, "mdia", mdia).ok() ||
+        !mdia.has_value() || !parser.find_child(*mdia, "minf", minf).ok() ||
+        !minf.has_value() || !parser.find_child(*minf, "stbl", stbl).ok() ||
+        !stbl.has_value() || !parser.find_child(*stbl, "stco", stco).ok() ||
+        !stco.has_value()) {
+      std::cerr << "largesize faststart 输出缺少 stco 路径\n";
+      return 1;
+    }
+    std::vector<std::uint32_t> offsets;
+    if (!parser.parse_stco(*stco, offsets).ok() || offsets.size() != 1 ||
+        offsets[0] != old_chunk_offset + moov_size) {
+      std::cerr << "largesize faststart stco 偏移重写异常\n";
+      return 1;
+    }
+  }
+
+  // Parser 回归用例 9：顶层 size==0 表示延伸到文件尾
+  const std::filesystem::path top_size0_path = "/tmp/videobox_smoke_top_size0.mp4";
+  std::filesystem::remove(top_size0_path);
+  const std::string size0_mp4 = MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) +
+                                std::string("\x00\x00\x00\x00" "mdat", 8) + "abcd";
+  if (!WriteBytes(top_size0_path, size0_mp4)) {
+    std::cerr << "无法写入顶层 size==0 样例\n";
+    return 1;
+  }
+  {
+    videobox::Parser parser(top_size0_path.string());
+    if (!parser.open().ok()) {
+      std::cerr << "顶层 size==0 样例打开失败\n";
+      return 1;
+    }
+    std::vector<videobox::BoxHeader> headers;
+    if (!parser.parse_top_level_boxes(headers).ok() || headers.size() != 2 ||
+        headers[1].type != "mdat" || headers[1].offset != 16 ||
+        headers[1].header_size != 8 || headers[1].data_size != 4 ||
+        headers[1].data_start + headers[1].data_size != size0_mp4.size()) {
+      std::cerr << "顶层 size==0 解析异常\n";
+      return 1;
+    }
+  }
+  {
+    videobox::CoverImage cover;
+    const auto status = videobox::ExtractCover(top_size0_path, cover);
+    if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
+        status.message() != "不是受支持的 MP4/MOV 文件（缺少 moov）") {
+      std::cerr << "顶层 size==0 的 ExtractCover 错误异常\n";
+      return 1;
+    }
+  }
+
+  // Faststart 回归用例 5：容器尾部 <8 字节残余必须报错且不生成输出
+  const std::filesystem::path fs_residual_in = "/tmp/videobox_smoke_fs_residual_in.mp4";
+  const std::filesystem::path fs_residual_out = "/tmp/videobox_smoke_fs_residual_out.mp4";
+  std::filesystem::remove(fs_residual_in);
+  std::filesystem::remove(fs_residual_out);
+  if (!WriteBytes(fs_residual_in, BuildFaststartResidualMp4(old_chunk_offset))) {
+    std::cerr << "无法写入容器尾部残余样例\n";
+    return 1;
+  }
+  {
+    const auto status = videobox::ApplyFaststart(fs_residual_in, fs_residual_out);
+    if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
+        status.message() != "无法重写 chunk 偏移表（结构异常或偏移超出 32 位范围）" ||
+        std::filesystem::exists(fs_residual_out)) {
+      std::cerr << "容器尾部残余未按预期报错\n";
+      return 1;
+    }
+  }
+
+  // Parser 回归用例 10：顶层 size==1 largesize mdat 被完整计入
+  const std::filesystem::path top_large_path = "/tmp/videobox_smoke_top_largesize.mp4";
+  std::filesystem::remove(top_large_path);
+  const std::string top_large_mp4 =
+      MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) +
+      MakeLargeBox("mdat", "0123456789abcdef");
+  if (!WriteBytes(top_large_path, top_large_mp4)) {
+    std::cerr << "无法写入顶层 largesize 样例\n";
+    return 1;
+  }
+  {
+    videobox::Parser parser(top_large_path.string());
+    if (!parser.open().ok()) {
+      std::cerr << "顶层 largesize 样例打开失败\n";
+      return 1;
+    }
+    std::vector<videobox::BoxHeader> headers;
+    if (!parser.parse_box_headers(headers).ok() || headers.size() != 2 ||
+        headers[0].type != "ftyp" || headers[1].type != "mdat" ||
+        headers[1].header_size != 16 || headers[1].offset != 16 ||
+        headers[1].data_size != 16) {
+      std::cerr << "顶层 largesize mdat 计数异常\n";
       return 1;
     }
   }

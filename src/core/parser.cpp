@@ -29,6 +29,25 @@ std::string BoxRangeMessage(const std::string& input, const char* box_type,
   return "盒子数据区越界: " + std::string(box_type) + " 文件 " + input + " 偏移 " +
          std::to_string(data_start) + "，文件大小 " + std::to_string(file_size);
 }
+
+// BoxHeader::size 为 uint32_t，超过 UINT32_MAX 时饱和写入；下游统一用 header_size + data_size
+uint32_t ClampToU32(uint64_t value) {
+  return value > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<uint32_t>(value);
+}
+
+uint32_t ReadBigEndianU32(const char* bytes) {
+  const auto* p = reinterpret_cast<const uint8_t*>(bytes);
+  return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
+         (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
+}
+
+uint64_t ReadBigEndianU64(const char* bytes) {
+  const auto* p = reinterpret_cast<const uint8_t*>(bytes);
+  return (static_cast<uint64_t>(p[0]) << 56) | (static_cast<uint64_t>(p[1]) << 48) |
+         (static_cast<uint64_t>(p[2]) << 40) | (static_cast<uint64_t>(p[3]) << 32) |
+         (static_cast<uint64_t>(p[4]) << 24) | (static_cast<uint64_t>(p[5]) << 16) |
+         (static_cast<uint64_t>(p[6]) << 8) | static_cast<uint64_t>(p[7]);
+}
 }  // namespace
 
 Parser::Parser(std::string input) : input_(std::move(input)) {}
@@ -217,41 +236,64 @@ Status Parser::read_box_header(uint64_t offset, BoxHeader& out) {
   if (!error_.ok()) {
     return error_;
   }
+  if (offset > file_size_ || file_size_ - offset < DefaultBoxHeaderSize) {
+    SetError(ErrorCode::kParseError,
+             "盒子头部越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) +
+                 " 长度 8，文件大小 " + std::to_string(file_size_));
+    return error_;
+  }
   prefetch(offset, BoxHeaderPeekSize);
   BoxHeader header;
-  uint32_t size = read_uint32(offset);
-  std::string type = read_four_char_code(offset + 4);
+  const uint32_t size = read_uint32(offset);
+  const std::string type = read_four_char_code(offset + 4);
   if (!error_.ok()) {
     return error_;
   }
-  header.size = size;
   header.type = type;
   header.offset = offset;
   if (size == 1) {
-    uint64_t size_64 = read_uint64(offset + 8);
+    if (file_size_ - offset < 16) {
+      SetError(ErrorCode::kParseError,
+               "盒子头部非法: 文件 " + input_ + " 偏移 " + std::to_string(offset) +
+                   " 的 size=1 缺少 64 位 largesize");
+      return error_;
+    }
+    const uint64_t size_64 = read_uint64(offset + 8);
     if (!error_.ok()) {
       return error_;
     }
+    if (size_64 < 16 || size_64 > file_size_ - offset) {
+      SetError(ErrorCode::kParseError,
+               "盒子头部非法: 文件 " + input_ + " 偏移 " + std::to_string(offset) +
+                   " 的 size=1 largesize=" + std::to_string(size_64) + " 超出文件大小 " +
+                   std::to_string(file_size_));
+      return error_;
+    }
     header.header_size = 16;
-    uint64_t data_start = offset + header.header_size;
-    uint64_t data_size = size_64 - header.header_size;
-    header.data_start = data_start;
-    header.data_size = data_size;
-    out = header;
-    return Status::Ok();
-  } else if (size == 0) {
-    header.header_size = 8;
-    header.size = file_size_ - offset;
+    header.size = ClampToU32(size_64);
     header.data_start = offset + header.header_size;
-    header.data_size = header.size - header.header_size;
+    header.data_size = size_64 - header.header_size;
     out = header;
     return Status::Ok();
   }
-
+  if (size == 0) {
+    header.header_size = DefaultBoxHeaderSize;
+    header.size = ClampToU32(file_size_ - offset);
+    header.data_start = offset + header.header_size;
+    header.data_size = file_size_ - header.data_start;
+    out = header;
+    return Status::Ok();
+  }
   if (size < DefaultBoxHeaderSize) {
     SetError(ErrorCode::kParseError, "盒子头部非法: 文件 " + input_ + " 偏移 " +
                                          std::to_string(offset) + " 的 size=" +
                                          std::to_string(size) + " 小于 8");
+    return error_;
+  }
+  if (size > file_size_ - offset) {
+    SetError(ErrorCode::kParseError,
+             "盒子越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) + " 的 size=" +
+                 std::to_string(size) + " 超出文件大小 " + std::to_string(file_size_));
     return error_;
   }
 
@@ -274,6 +316,7 @@ Status Parser::read_box_header(uint64_t offset, BoxHeader& out) {
     header_size = uuid_header_size;
   }
   header.header_size = header_size;
+  header.size = ClampToU32(size);
   header.data_start = offset + header_size;
   header.data_size = size - header_size;
   out = header;
@@ -285,22 +328,78 @@ Status Parser::parse_box_headers(uint64_t offset, uint64_t end,
   if (!error_.ok()) {
     return error_;
   }
+  if (end > file_size_) {
+    end = file_size_;
+  }
   std::vector<BoxHeader> headers;
   uint64_t pos = offset;
-  while (pos + 8 <= end) {
+  while (pos + DefaultBoxHeaderSize <= end) {
+    // 直接用预读块字节判断头部，畸形/残余时不锁存错误，以便保留已解析的前缀
+    prefetch(pos, BoxHeaderPeekSize);
+    if (block_.start != pos || block_.data.size() < DefaultBoxHeaderSize) {
+      if (headers.empty()) {
+        SetError(ErrorCode::kParseError,
+                 "盒子头部越界: 文件 " + input_ + " 偏移 " + std::to_string(pos) +
+                     " 长度 8，文件大小 " + std::to_string(file_size_));
+        return error_;
+      }
+      break;
+    }
+    const char* bytes = block_.data.data();
+    const uint32_t size_field = ReadBigEndianU32(bytes);
+    const std::string type(bytes + 4, 4);
+    uint64_t header_size = DefaultBoxHeaderSize;
+    uint64_t total_size = 0;
+    bool malformed = false;
+    if (size_field == 1) {
+      if (block_.data.size() < 16) {
+        malformed = true;
+      } else {
+        const uint64_t large_size = ReadBigEndianU64(bytes + 8);
+        if (large_size < 16 || large_size > end - pos) {
+          malformed = true;
+        } else {
+          header_size = 16;
+          total_size = large_size;
+        }
+      }
+    } else if (size_field == 0) {
+      header_size = DefaultBoxHeaderSize;
+      total_size = end - pos;
+    } else if (size_field < DefaultBoxHeaderSize || size_field > end - pos) {
+      malformed = true;
+    } else if (type == "uuid") {
+      if (size_field < 24 || block_.data.size() < 24) {
+        malformed = true;
+      } else {
+        header_size = 24;
+        total_size = size_field;
+      }
+    } else {
+      header_size = DefaultBoxHeaderSize;
+      total_size = size_field;
+    }
+    if (malformed) {
+      if (headers.empty()) {
+        SetError(ErrorCode::kParseError,
+                 "盒子头部非法: 文件 " + input_ + " 偏移 " + std::to_string(pos) + " 的 size=" +
+                     std::to_string(size_field) + " 无法适配区间");
+        return error_;
+      }
+      break;
+    }
     BoxHeader header;
-    const Status status = read_box_header(pos, header);
-    if (!status.ok()) {
-      return status;
+    header.size = ClampToU32(total_size);
+    header.type = type;
+    header.header_size = header_size;
+    header.offset = pos;
+    header.data_start = pos + header_size;
+    header.data_size = total_size - header_size;
+    if (type == "uuid" && size_field >= 24 && size_field != 0 && size_field != 1) {
+      header.user_type.assign(bytes + 8, 16);
     }
-    if (header.size < 8) {
-      break;  // 异常 size，防止死循环
-    }
-    headers.push_back(header);
-    pos += header.size;
-  }
-  if (!error_.ok()) {
-    return error_;
+    headers.push_back(std::move(header));
+    pos += total_size;
   }
   out = std::move(headers);
   return Status::Ok();
@@ -1232,8 +1331,8 @@ Status Parser::parse_top_level_boxes(std::vector<BoxHeader>& out) {
     if (!status.ok()) {
       return status;
     }
-    // 不依赖可能被截断的 BoxHeader.size，直接用数据区结束位置推算盒总大小
-    const uint64_t box_size = header.data_start + header.data_size - header.offset;
+    // 不依赖可能被 clamp 的 BoxHeader.size，用 64 位的 header_size + data_size 计算盒总大小
+    const uint64_t box_size = header.header_size + header.data_size;
     if (box_size < header.header_size || box_size > file_size_ - offset) {
       SetError(ErrorCode::kParseError,
                "顶层盒子越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) + " 长度 " +

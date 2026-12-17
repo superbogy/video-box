@@ -1,5 +1,6 @@
 build/
 cmake-build-*/
+.tasks/
 out/
 .cache/
 compile_commands.json

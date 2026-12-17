@@ -4,10 +4,12 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <system_error>
 #include <vector>
 
-#include "mp4.h"
+#include "videobox/box.h"
+#include "videobox/parser.h"
 
 namespace videobox {
 namespace {
@@ -33,9 +35,8 @@ bool CopyRange(std::ifstream& in, std::ofstream& out, std::uint64_t offset,
   return true;
 }
 
-bool IsChunkOffsetContainer(std::uint32_t type) {
-  return type == mp4::FourCC('t', 'r', 'a', 'k') || type == mp4::FourCC('m', 'd', 'i', 'a') ||
-         type == mp4::FourCC('m', 'i', 'n', 'f') || type == mp4::FourCC('s', 't', 'b', 'l');
+bool IsChunkOffsetContainer(const std::string& type) {
+  return type == "trak" || type == "mdia" || type == "minf" || type == "stbl";
 }
 
 bool IsChunkOffsetInRange(std::uint64_t offset, std::uint64_t shift_start,
@@ -43,18 +44,18 @@ bool IsChunkOffsetInRange(std::uint64_t offset, std::uint64_t shift_start,
   return offset >= shift_start && offset < shift_end;
 }
 
-bool RewriteStco(std::uint8_t* data, std::uint64_t size, std::uint64_t shift_start,
-                 std::uint64_t shift_end, std::uint64_t shift) {
-  if (size < 8) {
+bool RewriteStco(Parser& parser, std::vector<char>& moov_data, std::uint64_t moov_offset,
+                 BoxHeader& box, std::uint64_t shift_start, std::uint64_t shift_end,
+                 std::uint64_t shift) {
+  if (box.data_size < 8) {
     return false;
   }
-  const std::uint32_t count = mp4::ReadU32(data + 4);
-  if (size < 8 + static_cast<std::uint64_t>(count) * 4) {
+  std::vector<std::uint32_t> offsets;
+  if (!parser.parse_stco(box, offsets).ok()) {
     return false;
   }
-  for (std::uint32_t i = 0; i < count; ++i) {
-    std::uint8_t* entry = data + 8 + static_cast<std::uint64_t>(i) * 4;
-    const std::uint64_t offset = mp4::ReadU32(entry);
+  for (std::size_t i = 0; i < offsets.size(); ++i) {
+    const std::uint64_t offset = offsets[i];
     if (!IsChunkOffsetInRange(offset, shift_start, shift_end)) {
       continue;
     }
@@ -62,23 +63,27 @@ bool RewriteStco(std::uint8_t* data, std::uint64_t size, std::uint64_t shift_sta
     if (shifted > 0xFFFFFFFFull) {
       return false;
     }
-    mp4::WriteU32(entry, static_cast<std::uint32_t>(shifted));
+    const std::uint64_t entry_offset =
+        box.data_start + 8 + static_cast<std::uint64_t>(i) * 4 - moov_offset;
+    if (!parser.write_u32(moov_data, entry_offset, static_cast<std::uint32_t>(shifted)).ok()) {
+      return false;
+    }
   }
   return true;
 }
 
-bool RewriteCo64(std::uint8_t* data, std::uint64_t size, std::uint64_t shift_start,
-                 std::uint64_t shift_end, std::uint64_t shift) {
-  if (size < 8) {
+bool RewriteCo64(Parser& parser, std::vector<char>& moov_data, std::uint64_t moov_offset,
+                 BoxHeader& box, std::uint64_t shift_start, std::uint64_t shift_end,
+                 std::uint64_t shift) {
+  if (box.data_size < 8) {
     return false;
   }
-  const std::uint32_t count = mp4::ReadU32(data + 4);
-  if (size < 8 + static_cast<std::uint64_t>(count) * 8) {
+  std::vector<std::uint64_t> offsets;
+  if (!parser.parse_co64(box, offsets).ok()) {
     return false;
   }
-  for (std::uint32_t i = 0; i < count; ++i) {
-    std::uint8_t* entry = data + 8 + static_cast<std::uint64_t>(i) * 8;
-    const std::uint64_t offset = mp4::ReadU64(entry);
+  for (std::size_t i = 0; i < offsets.size(); ++i) {
+    const std::uint64_t offset = offsets[i];
     if (!IsChunkOffsetInRange(offset, shift_start, shift_end)) {
       continue;
     }
@@ -86,33 +91,42 @@ bool RewriteCo64(std::uint8_t* data, std::uint64_t size, std::uint64_t shift_sta
     if (shifted < offset) {
       return false;
     }
-    mp4::WriteU64(entry, shifted);
+    const std::uint64_t entry_offset =
+        box.data_start + 8 + static_cast<std::uint64_t>(i) * 8 - moov_offset;
+    if (!parser.write_u64(moov_data, entry_offset, shifted).ok()) {
+      return false;
+    }
   }
   return true;
 }
 
 // 递归重写 moov 内所有 stco/co64 的 chunk 偏移。
-bool RewriteChunkOffsets(std::uint8_t* data, std::uint64_t size, std::uint64_t shift_start,
-                         std::uint64_t shift_end, std::uint64_t shift) {
-  std::uint8_t* cursor = data;
-  std::uint8_t* end = data + size;
-  mp4::BoxView box;
-  while (mp4::NextBox(cursor, end, box)) {
-    if (box.type == mp4::FourCC('s', 't', 'c', 'o')) {
-      if (!RewriteStco(box.payload, box.payload_size, shift_start, shift_end, shift)) {
+bool RewriteChunkOffsets(Parser& parser, std::vector<char>& moov_data, std::uint64_t moov_offset,
+                         BoxHeader& parent, std::uint64_t shift_start, std::uint64_t shift_end,
+                         std::uint64_t shift) {
+  std::vector<BoxHeader> children;
+  if (!parser
+           .parse_box_headers(parent.data_start, parent.data_start + parent.data_size, children)
+           .ok()) {
+    return false;
+  }
+  for (BoxHeader& box : children) {
+    if (box.type == "stco") {
+      if (!RewriteStco(parser, moov_data, moov_offset, box, shift_start, shift_end, shift)) {
         return false;
       }
-    } else if (box.type == mp4::FourCC('c', 'o', '6', '4')) {
-      if (!RewriteCo64(box.payload, box.payload_size, shift_start, shift_end, shift)) {
+    } else if (box.type == "co64") {
+      if (!RewriteCo64(parser, moov_data, moov_offset, box, shift_start, shift_end, shift)) {
         return false;
       }
     } else if (IsChunkOffsetContainer(box.type)) {
-      if (!RewriteChunkOffsets(box.payload, box.payload_size, shift_start, shift_end, shift)) {
+      if (!RewriteChunkOffsets(parser, moov_data, moov_offset, box, shift_start, shift_end,
+                               shift)) {
         return false;
       }
     }
   }
-  return cursor == end;
+  return true;
 }
 
 }  // namespace
@@ -143,17 +157,23 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
     return Status::Error(ErrorCode::kIoError, "无法读取文件大小: " + input.string());
   }
 
-  std::vector<mp4::StreamBox> boxes;
-  if (!mp4::ListTopLevelBoxes(in, file_size, boxes)) {
+  Parser parser(input.string());
+  const Status open_status = parser.open();
+  if (!open_status.ok()) {
+    return open_status;
+  }
+
+  std::vector<BoxHeader> boxes;
+  if (!parser.parse_top_level_boxes(boxes).ok()) {
     return Status::Error(ErrorCode::kParseError, "无法解析 MP4 顶层盒子结构");
   }
 
-  const mp4::StreamBox* moov = nullptr;
-  const mp4::StreamBox* mdat = nullptr;
+  const BoxHeader* moov = nullptr;
+  const BoxHeader* mdat = nullptr;
   for (const auto& box : boxes) {
-    if (box.type == mp4::FourCC('m', 'o', 'o', 'v') && moov == nullptr) {
+    if (box.type == "moov" && moov == nullptr) {
       moov = &box;
-    } else if (box.type == mp4::FourCC('m', 'd', 'a', 't') && mdat == nullptr) {
+    } else if (box.type == "mdat" && mdat == nullptr) {
       mdat = &box;
     }
   }
@@ -161,7 +181,8 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
     return Status::Error(ErrorCode::kUnsupportedFormat,
                          "不是受支持的 MP4/MOV 文件（缺少 moov 或 mdat）");
   }
-  if (moov->size < 8 || moov->size > kMaxMoovSize) {
+  const std::uint64_t moov_size = moov->data_start + moov->data_size - moov->offset;
+  if (moov_size < 8 || moov_size > kMaxMoovSize) {
     return Status::Error(ErrorCode::kParseError, "moov 盒子大小异常");
   }
 
@@ -180,23 +201,20 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
     return Status::Ok();
   }
 
-  std::vector<std::uint8_t> moov_data(static_cast<std::size_t>(moov->size));
-  in.clear();
-  in.seekg(static_cast<std::streamoff>(moov->offset));
-  if (!in.read(reinterpret_cast<char*>(moov_data.data()),
-               static_cast<std::streamsize>(moov_data.size()))) {
+  std::vector<char> moov_data;
+  if (!parser.read_range(moov->offset, moov_size, moov_data).ok()) {
     return Status::Error(ErrorCode::kIoError, "读取 moov 盒子失败");
   }
 
-  // moov 被整体前移到 mdat 之前，位于 [mdat, moov) 区域的数据整体后移 moov->size。
-  if (!RewriteChunkOffsets(moov_data.data() + moov->header_size,
-                           moov_data.size() - moov->header_size, mdat->offset, moov->offset,
-                           moov->size)) {
+  // moov 被整体前移到 mdat 之前，位于 [mdat, moov) 区域的数据整体后移 moov_size。
+  BoxHeader moov_box = *moov;
+  if (!RewriteChunkOffsets(parser, moov_data, moov->offset, moov_box, mdat->offset, moov->offset,
+                           moov_size)) {
     return Status::Error(ErrorCode::kUnsupportedFormat,
                          "无法重写 chunk 偏移表（结构异常或偏移超出 32 位范围）");
   }
 
-  const std::uint64_t moov_end = moov->offset + moov->size;
+  const std::uint64_t moov_end = moov->offset + moov_size;
   std::ofstream out(output, std::ios::binary | std::ios::trunc);
   if (!out) {
     return Status::Error(ErrorCode::kIoError, "无法写入输出文件: " + output.string());
@@ -204,8 +222,7 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
 
   bool ok = CopyRange(in, out, 0, mdat->offset);
   if (ok) {
-    out.write(reinterpret_cast<const char*>(moov_data.data()),
-              static_cast<std::streamsize>(moov_data.size()));
+    out.write(moov_data.data(), static_cast<std::streamsize>(moov_data.size()));
     ok = !out.fail();
   }
   if (ok) {

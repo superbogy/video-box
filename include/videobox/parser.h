@@ -326,7 +326,57 @@ class Parser {
    */
   Status get_video_codec(std::optional<VideoCodec>& out);
 
-
+  /**
+   * 从偏移 0 开始严格解析全部顶层 Box，结果按文件顺序写入 out。
+   *
+   * 每个 Box 需满足 size >= header_size 且结束位置不超过文件大小：size == 1 时用
+   * largesize（不小于 16），size == 0 表示延伸到文件尾；必须恰好消费到文件大小，
+   * 存在尾部不足 8 字节的残余或越界 Box 均返回错误。
+   *
+   * @param out 输出参数，成功时按文件顺序写入全部顶层 Box 头部
+   * @returns Ok 表示成功；失败返回 kParseError，消息包含输入文件路径与偏移/长度
+   * 不抛出异常，错误通过 Status 返回
+   */
+  Status parse_top_level_boxes(std::vector<BoxHeader>& out);
+  /**
+   * 读取文件区间 [offset, offset + length) 的原始字节。
+   *
+   * @param offset 起始文件偏移
+   * @param length 需要读取的字节数
+   * @param out    输出参数，成功时 out.size() == length
+   * @returns Ok 表示成功；区间溢出或超出文件大小返回 kParseError，I/O 失败返回 kIoError
+   * 不抛出异常，错误通过 Status 返回
+   */
+  Status read_range(uint64_t offset, uint64_t length, std::vector<char>& out);
+  /**
+   * 按文件偏移读取 4 字节大端无符号整数（内部先预读所需字节）。
+   *
+   * @param offset 起始文件偏移
+   * @param out    输出参数，成功后写入读取结果
+   * @returns Ok 表示成功；越界或不在预读块内返回 kParseError
+   * 不抛出异常，错误通过 Status 返回
+   */
+  Status read_u32(uint64_t offset, uint32_t& out);
+  /**
+   * 向调用方内存缓冲区写入大端 4 字节无符号整数，不访问文件。
+   *
+   * @param buffer 目标缓冲区
+   * @param offset 写入位置（相对 buffer 起始）
+   * @param value  待写入的整数
+   * @returns Ok 表示成功；offset + 4 超出 buffer.size() 返回 kParseError，不写入部分字节
+   * 不抛出异常，错误通过 Status 返回
+   */
+  Status write_u32(std::vector<char>& buffer, uint64_t offset, uint32_t value);
+  /**
+   * 向调用方内存缓冲区写入大端 8 字节无符号整数，不访问文件。
+   *
+   * @param buffer 目标缓冲区
+   * @param offset 写入位置（相对 buffer 起始）
+   * @param value  待写入的整数
+   * @returns Ok 表示成功；offset + 8 超出 buffer.size() 返回 kParseError，不写入部分字节
+   * 不抛出异常，错误通过 Status 返回
+   */
+  Status write_u64(std::vector<char>& buffer, uint64_t offset, uint64_t value);
 
  private:
   /** 仅在尚未处于错误态时记录首个错误 */

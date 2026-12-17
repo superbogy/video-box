@@ -221,7 +221,6 @@ Status Parser::read_box_header(uint64_t offset, BoxHeader& out) {
   BoxHeader header;
   uint32_t size = read_uint32(offset);
   std::string type = read_four_char_code(offset + 4);
-  std::cout << "Box size: " << size << ", type: " << type << std::endl;
   if (!error_.ok()) {
     return error_;
   }
@@ -1215,5 +1214,111 @@ Status Parser::get_video_codec(std::optional<VideoCodec>& out) {
   return Status::Ok();
 }
 
+Status Parser::parse_top_level_boxes(std::vector<BoxHeader>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
+  std::vector<BoxHeader> boxes;
+  uint64_t offset = 0;
+  while (offset < file_size_) {
+    if (file_size_ - offset < 8) {
+      SetError(ErrorCode::kParseError,
+               "顶层盒子尾部残余字节不足 8: 文件 " + input_ + " 偏移 " +
+                   std::to_string(offset) + " 长度 " + std::to_string(file_size_ - offset));
+      return error_;
+    }
+    BoxHeader header;
+    const Status status = read_box_header(offset, header);
+    if (!status.ok()) {
+      return status;
+    }
+    // 不依赖可能被截断的 BoxHeader.size，直接用数据区结束位置推算盒总大小
+    const uint64_t box_size = header.data_start + header.data_size - header.offset;
+    if (box_size < header.header_size || box_size > file_size_ - offset) {
+      SetError(ErrorCode::kParseError,
+               "顶层盒子越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) + " 长度 " +
+                   std::to_string(box_size) + "，文件大小 " + std::to_string(file_size_));
+      return error_;
+    }
+    boxes.push_back(header);
+    offset += box_size;
+  }
+  out = std::move(boxes);
+  return Status::Ok();
+}
+
+Status Parser::read_range(uint64_t offset, uint64_t length, std::vector<char>& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
+  if (!file_.is_open()) {
+    SetError(ErrorCode::kIoError, "文件未打开: " + input_);
+    return error_;
+  }
+  if (length > file_size_ || offset > file_size_ - length) {
+    SetError(ErrorCode::kParseError,
+             "读取区间越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) + " 长度 " +
+                 std::to_string(length) + "，文件大小 " + std::to_string(file_size_));
+    return error_;
+  }
+  std::vector<char> bytes(static_cast<std::size_t>(length));
+  if (length > 0) {
+    file_.clear();
+    file_.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+    if (!file_.read(bytes.data(), static_cast<std::streamsize>(length))) {
+      SetError(ErrorCode::kIoError,
+               "读取文件失败: 文件 " + input_ + " 偏移 " + std::to_string(offset) + " 长度 " +
+                   std::to_string(length));
+      return error_;
+    }
+  }
+  out = std::move(bytes);
+  return Status::Ok();
+}
+
+Status Parser::read_u32(uint64_t offset, uint32_t& out) {
+  if (!error_.ok()) {
+    return error_;
+  }
+  prefetch(offset, 4);
+  const uint32_t value = read_uint32(offset);
+  if (!error_.ok()) {
+    return error_;
+  }
+  out = value;
+  return Status::Ok();
+}
+
+Status Parser::write_u32(std::vector<char>& buffer, uint64_t offset, uint32_t value) {
+  if (offset > buffer.size() || buffer.size() - offset < 4) {
+    return Status::Error(ErrorCode::kParseError,
+                         "写入越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) +
+                             " 长度 4，缓冲区大小 " + std::to_string(buffer.size()));
+  }
+  char* p = buffer.data() + offset;
+  p[0] = static_cast<char>((value >> 24) & 0xFF);
+  p[1] = static_cast<char>((value >> 16) & 0xFF);
+  p[2] = static_cast<char>((value >> 8) & 0xFF);
+  p[3] = static_cast<char>(value & 0xFF);
+  return Status::Ok();
+}
+
+Status Parser::write_u64(std::vector<char>& buffer, uint64_t offset, uint64_t value) {
+  if (offset > buffer.size() || buffer.size() - offset < 8) {
+    return Status::Error(ErrorCode::kParseError,
+                         "写入越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) +
+                             " 长度 8，缓冲区大小 " + std::to_string(buffer.size()));
+  }
+  char* p = buffer.data() + offset;
+  p[0] = static_cast<char>((value >> 56) & 0xFF);
+  p[1] = static_cast<char>((value >> 48) & 0xFF);
+  p[2] = static_cast<char>((value >> 40) & 0xFF);
+  p[3] = static_cast<char>((value >> 32) & 0xFF);
+  p[4] = static_cast<char>((value >> 24) & 0xFF);
+  p[5] = static_cast<char>((value >> 16) & 0xFF);
+  p[6] = static_cast<char>((value >> 8) & 0xFF);
+  p[7] = static_cast<char>(value & 0xFF);
+  return Status::Ok();
+}
 
 }// namespace videobox

@@ -127,7 +127,9 @@ Status ExtractCover(const std::filesystem::path& input, CoverImage& cover) {
   }
 
   std::vector<BoxHeader> boxes;
-  if (!parser.parse_top_level_boxes(boxes).ok()) {
+  // 宽松扫描：容忍尾部非盒子数据（与 probe 一致）；boxes 为空说明首个盒头不可用，防过度宽松
+  const Status boxes_status = parser.parse_box_headers(boxes);
+  if (!boxes_status.ok() || boxes.empty()) {
     return Status::Error(ErrorCode::kParseError, "无法解析 MP4 顶层盒子结构");
   }
 

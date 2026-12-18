@@ -731,6 +731,143 @@ int main() {
     }
   }
 
+  // Cover 回归用例 5：尾部非法盒头（>=8 字节）仍可提取封面
+  const std::filesystem::path cover_tail_junk_path = "/tmp/vb08_cover_tail_junk.mp4";
+  std::filesystem::remove(cover_tail_junk_path);
+  if (!WriteBytes(cover_tail_junk_path,
+                  BuildCoverMp4(13, jpeg_bytes) + std::string("\x00\x00\x00\x04junk", 8))) {
+    std::cerr << "无法写入尾部非法盒头封面样例\n";
+    return 1;
+  }
+  {
+    videobox::CoverImage cover;
+    const auto status = videobox::ExtractCover(cover_tail_junk_path, cover);
+    if (!status.ok() || cover.mime_type != "image/jpeg" ||
+        std::string(cover.data.begin(), cover.data.end()) != jpeg_bytes || cover.width != 0 ||
+        cover.height != 0) {
+      std::cerr << "尾部非法盒头封面的封面提取异常\n";
+      return 1;
+    }
+  }
+
+  // Cover 回归用例 6：尾部 <8 字节残余仍可提取封面
+  const std::filesystem::path cover_tail_residual_path = "/tmp/vb08_cover_tail_residual.mp4";
+  std::filesystem::remove(cover_tail_residual_path);
+  if (!WriteBytes(cover_tail_residual_path, BuildCoverMp4(14, png_bytes) + "xyz")) {
+    std::cerr << "无法写入尾部残余封面样例\n";
+    return 1;
+  }
+  {
+    videobox::CoverImage cover;
+    const auto status = videobox::ExtractCover(cover_tail_residual_path, cover);
+    if (!status.ok() || cover.mime_type != "image/png" ||
+        std::string(cover.data.begin(), cover.data.end()) != png_bytes) {
+      std::cerr << "尾部残余封面的封面提取异常\n";
+      return 1;
+    }
+  }
+
+  // Cover 回归用例 7：moov 在 mdat 之后且尾部带非法盒头，仍能找到 moov 并提取封面
+  const std::filesystem::path cover_mdat_tail_path = "/tmp/vb08_cover_mdat_tail.mp4";
+  std::filesystem::remove(cover_mdat_tail_path);
+  const std::string mdat_tail_data =
+      MakeBox("data", BigEndianU32(13) + BigEndianU32(0) + jpeg_bytes);
+  const std::string mdat_tail_ilst = MakeBox("ilst", MakeBox("covr", mdat_tail_data));
+  const std::string mdat_tail_meta = MakeBox("meta", std::string(4, '\0') + mdat_tail_ilst);
+  const std::string mdat_tail_moov = MakeBox("moov", MakeBox("udta", mdat_tail_meta));
+  const std::string mdat_tail_mp4 =
+      MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) +
+      MakeBox("mdat", "0123456789abcdef") + mdat_tail_moov +
+      std::string("\x00\x00\x00\x04junk", 8);
+  if (!WriteBytes(cover_mdat_tail_path, mdat_tail_mp4)) {
+    std::cerr << "无法写入 moov 后置尾部非法盒头样例\n";
+    return 1;
+  }
+  {
+    videobox::CoverImage cover;
+    const auto status = videobox::ExtractCover(cover_mdat_tail_path, cover);
+    if (!status.ok() || cover.mime_type != "image/jpeg" ||
+        std::string(cover.data.begin(), cover.data.end()) != jpeg_bytes) {
+      std::cerr << "moov 后置尾部非法盒头的封面提取异常\n";
+      return 1;
+    }
+  }
+
+  // Cover 回归用例 8：尾部非法盒头但无封面 -> kUnsupportedFormat
+  const std::filesystem::path cover_tail_junk_none_path = "/tmp/vb08_cover_tail_junk_none.mp4";
+  std::filesystem::remove(cover_tail_junk_none_path);
+  const std::string tail_junk_no_cover_mp4 =
+      MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) + MakeBox("moov", "") +
+      std::string("\x00\x00\x00\x04junk", 8);
+  if (!WriteBytes(cover_tail_junk_none_path, tail_junk_no_cover_mp4)) {
+    std::cerr << "无法写入尾部非法盒头无封面样例\n";
+    return 1;
+  }
+  {
+    videobox::CoverImage cover;
+    const auto status = videobox::ExtractCover(cover_tail_junk_none_path, cover);
+    if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
+        status.message() != "文件中没有内嵌封面") {
+      std::cerr << "尾部非法盒头无封面未返回预期错误\n";
+      return 1;
+    }
+  }
+
+  // Cover 回归用例 9：首个盒即非法 -> kParseError
+  const std::filesystem::path cover_bad_first_path = "/tmp/vb08_cover_bad_first.mp4";
+  std::filesystem::remove(cover_bad_first_path);
+  if (!WriteBytes(cover_bad_first_path, std::string("\x00\x00\x00\x04" "ftyp", 8))) {
+    std::cerr << "无法写入首盒非法样例\n";
+    return 1;
+  }
+  {
+    videobox::CoverImage cover;
+    const auto status = videobox::ExtractCover(cover_bad_first_path, cover);
+    if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
+        status.message() != "无法解析 MP4 顶层盒子结构") {
+      std::cerr << "首盒非法的封面提取未返回预期错误\n";
+      return 1;
+    }
+  }
+
+  // Cover 回归用例 10：文件不足 8 字节 -> kParseError
+  const std::filesystem::path cover_short_path = "/tmp/vb08_cover_short.mp4";
+  std::filesystem::remove(cover_short_path);
+  if (!WriteBytes(cover_short_path, "abc")) {
+    std::cerr << "无法写入不足 8 字节样例\n";
+    return 1;
+  }
+  {
+    videobox::CoverImage cover;
+    const auto status = videobox::ExtractCover(cover_short_path, cover);
+    if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
+        status.message() != "无法解析 MP4 顶层盒子结构") {
+      std::cerr << "不足 8 字节文件的封面提取未返回预期错误\n";
+      return 1;
+    }
+  }
+
+  // Cover 回归用例 11：严格 API parse_top_level_boxes 未因 cover 放宽而改变
+  const std::filesystem::path cover_strict_path = "/tmp/vb08_cover_strict.mp4";
+  std::filesystem::remove(cover_strict_path);
+  if (!WriteBytes(cover_strict_path, BuildCoverMp4(13, jpeg_bytes) + "xyz")) {
+    std::cerr << "无法写入严格 API 对照样例\n";
+    return 1;
+  }
+  {
+    videobox::Parser parser(cover_strict_path.string());
+    if (!parser.open().ok()) {
+      std::cerr << "严格 API 对照样例打开失败\n";
+      return 1;
+    }
+    std::vector<videobox::BoxHeader> boxes;
+    const auto status = parser.parse_top_level_boxes(boxes);
+    if (status.ok() || status.code() != videobox::ErrorCode::kParseError) {
+      std::cerr << "parse_top_level_boxes 尾部残余语义被放宽\n";
+      return 1;
+    }
+  }
+
   std::cout << "videobox " << videobox::kVersion << " smoke test passed\n";
   return 0;
 }

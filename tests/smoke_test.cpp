@@ -486,7 +486,7 @@ int main() {
     videobox::CoverImage cover;
     const auto status = videobox::ExtractCover(cover_none_path, cover);
     if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
-        status.message() != "文件中没有内嵌封面") {
+        status.message() != "no embedded cover in file") {
       std::cerr << "无封面文件未返回预期错误\n";
       return 1;
     }
@@ -680,7 +680,7 @@ int main() {
     videobox::CoverImage cover;
     const auto status = videobox::ExtractCover(top_size0_path, cover);
     if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
-        status.message() != "不是受支持的 MP4/MOV 文件（缺少 moov）") {
+        status.message() != "unsupported MP4/MOV file (missing moov)") {
       std::cerr << "顶层 size==0 的 ExtractCover 错误异常\n";
       return 1;
     }
@@ -698,7 +698,9 @@ int main() {
   {
     const auto status = videobox::ApplyFaststart(fs_residual_in, fs_residual_out);
     if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
-        status.message() != "无法重写 chunk 偏移表（结构异常或偏移超出 32 位范围）" ||
+        status.message() !=
+            "failed to rewrite chunk offset table "
+            "(invalid structure or offset exceeds 32-bit range)" ||
         std::filesystem::exists(fs_residual_out)) {
       std::cerr << "容器尾部残余未按预期报错\n";
       return 1;
@@ -807,7 +809,7 @@ int main() {
     videobox::CoverImage cover;
     const auto status = videobox::ExtractCover(cover_tail_junk_none_path, cover);
     if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
-        status.message() != "文件中没有内嵌封面") {
+        status.message() != "no embedded cover in file") {
       std::cerr << "尾部非法盒头无封面未返回预期错误\n";
       return 1;
     }
@@ -824,7 +826,7 @@ int main() {
     videobox::CoverImage cover;
     const auto status = videobox::ExtractCover(cover_bad_first_path, cover);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
-        status.message() != "无法解析 MP4 顶层盒子结构") {
+        status.message() != "failed to parse MP4 top-level boxes") {
       std::cerr << "首盒非法的封面提取未返回预期错误\n";
       return 1;
     }
@@ -841,7 +843,7 @@ int main() {
     videobox::CoverImage cover;
     const auto status = videobox::ExtractCover(cover_short_path, cover);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
-        status.message() != "无法解析 MP4 顶层盒子结构") {
+        status.message() != "failed to parse MP4 top-level boxes") {
       std::cerr << "不足 8 字节文件的封面提取未返回预期错误\n";
       return 1;
     }
@@ -988,7 +990,7 @@ int main() {
   {
     const auto status = videobox::ApplyFaststart(fs_empty_in_path, fs_empty_out_path);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
-        status.message() != "无法解析 MP4 顶层盒子结构" ||
+        status.message() != "failed to parse MP4 top-level boxes" ||
         std::filesystem::exists(fs_empty_out_path)) {
       std::cerr << "空文件 faststart 未返回预期错误\n";
       return 1;
@@ -1007,7 +1009,7 @@ int main() {
   {
     const auto status = videobox::ApplyFaststart(fs_bad_first_in_path, fs_bad_first_out_path);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
-        status.message() != "无法解析 MP4 顶层盒子结构" ||
+        status.message() != "failed to parse MP4 top-level boxes" ||
         std::filesystem::exists(fs_bad_first_out_path)) {
       std::cerr << "首盒非法 faststart 未返回预期错误\n";
       return 1;
@@ -1029,7 +1031,7 @@ int main() {
   {
     const auto status = videobox::ApplyFaststart(fs_missing_moov_in_path, fs_missing_moov_out_path);
     if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
-        status.message() != "不是受支持的 MP4/MOV 文件（缺少 moov 或 mdat）" ||
+        status.message() != "unsupported MP4/MOV file (missing moov or mdat)" ||
         std::filesystem::exists(fs_missing_moov_out_path)) {
       std::cerr << "缺少 moov 的 faststart 未返回预期错误\n";
       return 1;
@@ -1052,7 +1054,7 @@ int main() {
     const auto status =
         videobox::ApplyFaststart(fs_junk_between_in_path, fs_junk_between_out_path);
     if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
-        status.message() != "不是受支持的 MP4/MOV 文件（缺少 moov 或 mdat）" ||
+        status.message() != "unsupported MP4/MOV file (missing moov or mdat)" ||
         std::filesystem::exists(fs_junk_between_out_path)) {
       std::cerr << "mdat 与 moov 之间垃圾的 faststart 未返回预期错误\n";
       return 1;

@@ -75,7 +75,7 @@ ffmpeg -v error -i fast.mp4   -map 0:v -f md5 - # 期望：两个 MD5 一致
 
 以上 `ffmpeg` 命令仅用于开发期生成样片与人工比对，不是运行时或构建依赖。
 
-封面路径：可用 `-disposition:v:1 attached_pic` 把图片内嵌进 MP4，再验证 `cover` 输出字节与原始图片完全一致。`cover` 只读取容器内嵌封面，文件没有内嵌封面时返回 `kUnsupportedFormat`（消息 `文件中没有内嵌封面`），CLI 退出码 1 且不生成输出文件，例如 `./build/videobox cover files/test1.mp4 --out /tmp/cover.jpg`；不存在首帧解码回退。
+封面路径：可用 `-disposition:v:1 attached_pic` 把图片内嵌进 MP4，再验证 `cover` 输出字节与原始图片完全一致。`cover` 只读取容器内嵌封面，文件没有内嵌封面时返回 `kUnsupportedFormat`（消息 `no embedded cover in file`），CLI 退出码 1 且不生成输出文件，例如 `./build/videobox cover files/test1.mp4 --out /tmp/cover.jpg`；不存在首帧解码回退。
 
 ## 提交前检查清单
 

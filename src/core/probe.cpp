@@ -327,18 +327,18 @@ Rational ComputeFrameRate(std::uint64_t frames, std::uint64_t ticks, std::uint32
 Status ProbeMedia(const std::filesystem::path& input, MediaInfo& info) {
   std::ifstream file(input, std::ios::binary);
   if (!file) {
-    return Status::Error(ErrorCode::kIoError, "无法打开输入文件: " + input.string());
+    return Status::Error(ErrorCode::kIoError, "failed to open input file: " + input.string());
   }
 
   std::error_code ec;
   const std::uint64_t file_size = std::filesystem::file_size(input, ec);
   if (ec) {
-    return Status::Error(ErrorCode::kIoError, "无法读取文件大小: " + input.string());
+    return Status::Error(ErrorCode::kIoError, "failed to read file size: " + input.string());
   }
 
   std::vector<mp4::StreamBox> boxes;
   if (!mp4::ListTopLevelBoxes(file, file_size, boxes)) {
-    return Status::Error(ErrorCode::kParseError, "无法解析 MP4 顶层盒子结构");
+    return Status::Error(ErrorCode::kParseError, "failed to parse MP4 top-level boxes");
   }
 
   const mp4::StreamBox *moov = nullptr;
@@ -355,10 +355,10 @@ Status ProbeMedia(const std::filesystem::path& input, MediaInfo& info) {
   }
   if (moov == nullptr || mdat == nullptr) {
     return Status::Error(ErrorCode::kUnsupportedFormat,
-                         "不是受支持的 MP4/MOV 文件（缺少 moov 或 mdat）");
+                         "unsupported MP4/MOV file (missing moov or mdat)");
   }
   if (moov->size < 8 || moov->size > 512ull * 1024 * 1024) {
-    return Status::Error(ErrorCode::kParseError, "moov 盒子大小异常");
+    return Status::Error(ErrorCode::kParseError, "invalid moov box size");
   }
 
   std::uint32_t brand = 0;
@@ -377,7 +377,7 @@ Status ProbeMedia(const std::filesystem::path& input, MediaInfo& info) {
   file.seekg(static_cast<std::streamoff>(moov->offset));
   if (!file.read(reinterpret_cast<char*>(moov_data.data()),
                  static_cast<std::streamsize>(moov_data.size()))) {
-    return Status::Error(ErrorCode::kIoError, "读取 moov 盒子失败");
+    return Status::Error(ErrorCode::kIoError, "failed to read moov box");
   }
 
   std::uint32_t movie_timescale = 0;

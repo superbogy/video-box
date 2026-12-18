@@ -14,7 +14,7 @@ It does no video decoding or frame extraction, provides no first-frame cover fal
 
 The project does not depend on FFmpeg or any video decoder; it only parses the container layer, does no video decoding or frame extraction, and provides no first-frame cover fallback.
 
-`cover` reads only the container's embedded cover: when the file has no embedded cover it returns `kUnsupportedFormat` (message `文件中没有内嵌封面`, i.e. "no embedded cover in the file"), and the CLI prints the error and exits with code 1; there is no first-frame decoding fallback and no `--no-fallback` or similar switch.
+`cover` reads only the container's embedded cover: when the file has no embedded cover it returns `kUnsupportedFormat` (message `no embedded cover in file`), and the CLI prints the error and exits with code 1; there is no first-frame decoding fallback and no `--no-fallback` or similar switch.
 
 ## Build
 
@@ -53,17 +53,17 @@ Artifacts:
 ./build/videobox --version
 ```
 
-Sample `probe` output (illustrative; the Chinese field labels are kept verbatim to preserve the existing documented output format):
+Sample `probe` output (illustrative):
 
 ```
-容器: mp4
-文件大小: 32703 字节
-时长: 2000 毫秒
-码率: 130812 bps
-moov 前置: 否
-视频流: H.264 320x240 @30/1
-音频流: AAC 44100Hz 1ch
-标签 encoder: Lavf61.7.100
+Container: mp4
+File size: 32703 bytes
+Duration: 2000 ms
+Bitrate: 130812 bps
+moov before mdat: no
+Video stream: H.264 320x240 @30/1
+Audio stream: AAC 44100Hz 1ch
+Tag encoder: Lavf61.7.100
 ```
 
 ## Tests

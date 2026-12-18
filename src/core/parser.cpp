@@ -26,8 +26,8 @@ const std::unordered_set<std::string> kCodecConfigBoxes = {
 
 std::string BoxRangeMessage(const std::string& input, const char* box_type,
                             uint64_t data_start, uint64_t file_size) {
-  return "盒子数据区越界: " + std::string(box_type) + " 文件 " + input + " 偏移 " +
-         std::to_string(data_start) + "，文件大小 " + std::to_string(file_size);
+  return "box data range out of bounds: " + std::string(box_type) + " in file " + input +
+         " at offset " + std::to_string(data_start) + ", file size " + std::to_string(file_size);
 }
 
 // BoxHeader::size 为 uint32_t，超过 UINT32_MAX 时饱和写入；下游统一用 header_size + data_size
@@ -59,9 +59,10 @@ void Parser::SetError(ErrorCode code, const std::string& message) {
 }
 
 std::string Parser::RangeErrorMessage(uint64_t offset, std::size_t len) const {
-  return "读取越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) + " 长度 " +
-         std::to_string(len) + "（预读块起点 " + std::to_string(block_.start) +
-         "，块大小 " + std::to_string(block_.data.size()) + "）";
+  return "read out of bounds: file " + input_ + " offset " + std::to_string(offset) +
+         " length " + std::to_string(len) + " (prefetch block start " +
+         std::to_string(block_.start) + ", block size " + std::to_string(block_.data.size()) +
+         ")";
 }
 
 Status Parser::open() {
@@ -74,14 +75,14 @@ Status Parser::open() {
   // 必须显式带 in：显式传入 mode 会覆盖 fstream 的默认 in|out
   file_.open(input_, std::ios::in | std::ios::binary);
   if (!file_) {
-    SetError(ErrorCode::kIoError, "无法打开输入文件: " + input_);
+    SetError(ErrorCode::kIoError, "failed to open input file: " + input_);
     return error_;
   }
   // tellg 只有在文件末尾才能拿到文件大小
   file_.seekg(0, std::ios::end);
   const std::streamoff end = file_.tellg();
   if (end < 0) {
-    SetError(ErrorCode::kIoError, "无法读取文件大小: " + input_);
+    SetError(ErrorCode::kIoError, "failed to read file size: " + input_);
     return error_;
   }
   file_size_ = static_cast<uint64_t>(end);
@@ -98,7 +99,7 @@ std::vector<char> Parser::read_at(uint64_t offset, std::size_t len) {
     return {};
   }
   if (!file_.is_open()) {
-    SetError(ErrorCode::kIoError, "文件未打开: " + input_);
+    SetError(ErrorCode::kIoError, "file is not open: " + input_);
     return {};
   }
   std::size_t read_len = offset + len > file_size_ ? file_size_ - offset : len;
@@ -238,8 +239,8 @@ Status Parser::read_box_header(uint64_t offset, BoxHeader& out) {
   }
   if (offset > file_size_ || file_size_ - offset < DefaultBoxHeaderSize) {
     SetError(ErrorCode::kParseError,
-             "盒子头部越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) +
-                 " 长度 8，文件大小 " + std::to_string(file_size_));
+             "box header out of bounds: file " + input_ + " offset " +
+                 std::to_string(offset) + " length 8, file size " + std::to_string(file_size_));
     return error_;
   }
   prefetch(offset, BoxHeaderPeekSize);
@@ -254,8 +255,8 @@ Status Parser::read_box_header(uint64_t offset, BoxHeader& out) {
   if (size == 1) {
     if (file_size_ - offset < 16) {
       SetError(ErrorCode::kParseError,
-               "盒子头部非法: 文件 " + input_ + " 偏移 " + std::to_string(offset) +
-                   " 的 size=1 缺少 64 位 largesize");
+               "invalid box header: file " + input_ + " offset " +
+                   std::to_string(offset) + " size=1 missing 64-bit largesize");
       return error_;
     }
     const uint64_t size_64 = read_uint64(offset + 8);
@@ -264,9 +265,9 @@ Status Parser::read_box_header(uint64_t offset, BoxHeader& out) {
     }
     if (size_64 < 16 || size_64 > file_size_ - offset) {
       SetError(ErrorCode::kParseError,
-               "盒子头部非法: 文件 " + input_ + " 偏移 " + std::to_string(offset) +
-                   " 的 size=1 largesize=" + std::to_string(size_64) + " 超出文件大小 " +
-                   std::to_string(file_size_));
+               "invalid box header: file " + input_ + " offset " +
+                   std::to_string(offset) + " size=1 largesize=" + std::to_string(size_64) +
+                   " exceeds file size " + std::to_string(file_size_));
       return error_;
     }
     header.header_size = 16;
@@ -285,15 +286,16 @@ Status Parser::read_box_header(uint64_t offset, BoxHeader& out) {
     return Status::Ok();
   }
   if (size < DefaultBoxHeaderSize) {
-    SetError(ErrorCode::kParseError, "盒子头部非法: 文件 " + input_ + " 偏移 " +
-                                         std::to_string(offset) + " 的 size=" +
-                                         std::to_string(size) + " 小于 8");
+    SetError(ErrorCode::kParseError, "invalid box header: file " + input_ + " offset " +
+                                         std::to_string(offset) + " size=" +
+                                         std::to_string(size) + " is smaller than 8");
     return error_;
   }
   if (size > file_size_ - offset) {
     SetError(ErrorCode::kParseError,
-             "盒子越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) + " 的 size=" +
-                 std::to_string(size) + " 超出文件大小 " + std::to_string(file_size_));
+             "box out of bounds: file " + input_ + " offset " + std::to_string(offset) +
+                 " size=" + std::to_string(size) + " exceeds file size " +
+                 std::to_string(file_size_));
     return error_;
   }
 
@@ -303,9 +305,9 @@ Status Parser::read_box_header(uint64_t offset, BoxHeader& out) {
     // uuid box：type 之后还有 16 字节 usertype，属于扩展头部
     const uint64_t uuid_header_size = header_size + 16;
     if (size < uuid_header_size) {
-      SetError(ErrorCode::kParseError, "uuid 盒子头部非法: 文件 " + input_ + " 偏移 " +
-                                           std::to_string(offset) + " 的 size=" +
-                                           std::to_string(size) + " 小于 24");
+      SetError(ErrorCode::kParseError, "invalid uuid box header: file " + input_ + " offset " +
+                                           std::to_string(offset) + " size=" +
+                                           std::to_string(size) + " is smaller than 24");
       return error_;
     }
     std::vector<char> user_type = read_bytes(offset + header_size, 16);
@@ -339,8 +341,8 @@ Status Parser::parse_box_headers(uint64_t offset, uint64_t end,
     if (block_.start != pos || block_.data.size() < DefaultBoxHeaderSize) {
       if (headers.empty()) {
         SetError(ErrorCode::kParseError,
-                 "盒子头部越界: 文件 " + input_ + " 偏移 " + std::to_string(pos) +
-                     " 长度 8，文件大小 " + std::to_string(file_size_));
+                 "box header out of bounds: file " + input_ + " offset " +
+                     std::to_string(pos) + " length 8, file size " + std::to_string(file_size_));
         return error_;
       }
       break;
@@ -382,8 +384,8 @@ Status Parser::parse_box_headers(uint64_t offset, uint64_t end,
     if (malformed) {
       if (headers.empty()) {
         SetError(ErrorCode::kParseError,
-                 "盒子头部非法: 文件 " + input_ + " 偏移 " + std::to_string(pos) + " 的 size=" +
-                     std::to_string(size_field) + " 无法适配区间");
+                 "invalid box header: file " + input_ + " offset " + std::to_string(pos) +
+                     " size=" + std::to_string(size_field) + " does not fit in range");
         return error_;
       }
       break;
@@ -1322,8 +1324,8 @@ Status Parser::parse_top_level_boxes(std::vector<BoxHeader>& out) {
   while (offset < file_size_) {
     if (file_size_ - offset < 8) {
       SetError(ErrorCode::kParseError,
-               "顶层盒子尾部残余字节不足 8: 文件 " + input_ + " 偏移 " +
-                   std::to_string(offset) + " 长度 " + std::to_string(file_size_ - offset));
+               "top-level box trailing bytes shorter than 8: file " + input_ + " offset " +
+                   std::to_string(offset) + " length " + std::to_string(file_size_ - offset));
       return error_;
     }
     BoxHeader header;
@@ -1335,8 +1337,9 @@ Status Parser::parse_top_level_boxes(std::vector<BoxHeader>& out) {
     const uint64_t box_size = header.header_size + header.data_size;
     if (box_size < header.header_size || box_size > file_size_ - offset) {
       SetError(ErrorCode::kParseError,
-               "顶层盒子越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) + " 长度 " +
-                   std::to_string(box_size) + "，文件大小 " + std::to_string(file_size_));
+               "top-level box out of bounds: file " + input_ + " offset " +
+                   std::to_string(offset) + " length " + std::to_string(box_size) +
+                   ", file size " + std::to_string(file_size_));
       return error_;
     }
     boxes.push_back(header);
@@ -1351,13 +1354,14 @@ Status Parser::read_range(uint64_t offset, uint64_t length, std::vector<char>& o
     return error_;
   }
   if (!file_.is_open()) {
-    SetError(ErrorCode::kIoError, "文件未打开: " + input_);
+    SetError(ErrorCode::kIoError, "file is not open: " + input_);
     return error_;
   }
   if (length > file_size_ || offset > file_size_ - length) {
     SetError(ErrorCode::kParseError,
-             "读取区间越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) + " 长度 " +
-                 std::to_string(length) + "，文件大小 " + std::to_string(file_size_));
+             "read range out of bounds: file " + input_ + " offset " +
+                 std::to_string(offset) + " length " + std::to_string(length) +
+                 ", file size " + std::to_string(file_size_));
     return error_;
   }
   std::vector<char> bytes(static_cast<std::size_t>(length));
@@ -1366,8 +1370,8 @@ Status Parser::read_range(uint64_t offset, uint64_t length, std::vector<char>& o
     file_.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
     if (!file_.read(bytes.data(), static_cast<std::streamsize>(length))) {
       SetError(ErrorCode::kIoError,
-               "读取文件失败: 文件 " + input_ + " 偏移 " + std::to_string(offset) + " 长度 " +
-                   std::to_string(length));
+               "failed to read file: file " + input_ + " offset " +
+                   std::to_string(offset) + " length " + std::to_string(length));
       return error_;
     }
   }
@@ -1391,8 +1395,9 @@ Status Parser::read_u32(uint64_t offset, uint32_t& out) {
 Status Parser::write_u32(std::vector<char>& buffer, uint64_t offset, uint32_t value) {
   if (offset > buffer.size() || buffer.size() - offset < 4) {
     return Status::Error(ErrorCode::kParseError,
-                         "写入越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) +
-                             " 长度 4，缓冲区大小 " + std::to_string(buffer.size()));
+                         "write out of bounds: file " + input_ + " offset " +
+                             std::to_string(offset) + " length 4, buffer size " +
+                             std::to_string(buffer.size()));
   }
   char* p = buffer.data() + offset;
   p[0] = static_cast<char>((value >> 24) & 0xFF);
@@ -1405,8 +1410,9 @@ Status Parser::write_u32(std::vector<char>& buffer, uint64_t offset, uint32_t va
 Status Parser::write_u64(std::vector<char>& buffer, uint64_t offset, uint64_t value) {
   if (offset > buffer.size() || buffer.size() - offset < 8) {
     return Status::Error(ErrorCode::kParseError,
-                         "写入越界: 文件 " + input_ + " 偏移 " + std::to_string(offset) +
-                             " 长度 8，缓冲区大小 " + std::to_string(buffer.size()));
+                         "write out of bounds: file " + input_ + " offset " +
+                             std::to_string(offset) + " length 8, buffer size " +
+                             std::to_string(buffer.size()));
   }
   char* p = buffer.data() + offset;
   p[0] = static_cast<char>((value >> 56) & 0xFF);

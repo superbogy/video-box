@@ -18,48 +18,48 @@ namespace {
 
 void PrintUsage(std::ostream& os) {
   os << "videobox " << videobox::kVersion << "\n\n"
-     << "用法:\n"
-     << "  videobox probe <input>                 输出容器、流与标签元数据\n"
-     << "  videobox cover <input> --out <file>    提取内嵌封面\n"
-     << "  videobox faststart <input> <output>    将 moov 前置以支持分段播放\n"
+     << "Usage:\n"
+     << "  videobox probe <input>                 print container, stream and tag metadata\n"
+     << "  videobox cover <input> --out <file>    extract embedded cover\n"
+     << "  videobox faststart <input> <output>    move moov to front for progressive playback\n"
      << "  videobox --version | --help\n";
 }
 
 int Fail(const videobox::Status& status) {
-  std::cerr << "错误: " << status.message() << " (" << videobox::ToString(status.code())
+  std::cerr << "Error: " << status.message() << " (" << videobox::ToString(status.code())
             << ")\n";
   return 1;
 }
 
 int FailUsage(std::string_view detail) {
-  std::cerr << "错误: " << detail << "\n";
+  std::cerr << "Error: " << detail << "\n";
   PrintUsage(std::cerr);
   return 2;
 }
 
 // void PrintMediaInfo(const videobox::MediaInfo& info) {
-//   std::cout << "容器: " << info.container << "\n"
-//             << "文件大小: " << info.file_size << " 字节\n"
-//             << "时长: " << info.duration_ms << " 毫秒\n"
-//             << "码率: " << info.bitrate << " bps\n"
-//             << "moov 前置: " << (info.moov_before_mdat ? "是" : "否") << "\n";
+//   std::cout << "Container: " << info.container << "\n"
+//             << "File size: " << info.file_size << " bytes\n"
+//             << "Duration: " << info.duration_ms << " ms\n"
+//             << "Bitrate: " << info.bitrate << " bps\n"
+//             << "moov before mdat: " << (info.moov_before_mdat ? "yes" : "no") << "\n";
 
 //   for (const auto& stream : info.video_streams) {
-//     std::cout << "视频流: " << stream.codec << " " << stream.width << "x" << stream.height
+//     std::cout << "Video stream: " << stream.codec << " " << stream.width << "x" << stream.height
 //               << " @" << stream.frame_rate.numerator << "/" << stream.frame_rate.denominator
 //               << "\n";
 //   }
 //   for (const auto& stream : info.audio_streams) {
-//     std::cout << "音频流: " << stream.codec << " " << stream.sample_rate << "Hz "
+//     std::cout << "Audio stream: " << stream.codec << " " << stream.sample_rate << "Hz "
 //               << stream.channels << "ch\n";
 //   }
 //   for (const auto& [key, value] : info.tags) {
-//     std::cout << "标签 " << key << ": " << value << "\n";
+//     std::cout << "Tag " << key << ": " << value << "\n";
 //   }
 // }
 
 int RunProbe(const std::filesystem::path& input) {
-  std::cout << "开始探查文件: " << input.string() << std::endl;
+  std::cout << "Probing file: " << input.string() << std::endl;
   videobox::Parser parser(input);
   const auto open_status = parser.open();
   if (!open_status.ok()) {
@@ -70,7 +70,7 @@ int RunProbe(const std::filesystem::path& input) {
   if (!headers_status.ok()) {
     return Fail(headers_status);
   }
-  std::cout << "总 box 数量: " << boxes.size() << std::endl;
+  std::cout << "Top-level box count: " << boxes.size() << std::endl;
   std::optional<videobox::BoxHeader> moov_box;
   const auto moov_status = parser.get_moov(moov_box);
   if (!moov_status.ok()) {
@@ -89,7 +89,7 @@ int RunProbe(const std::filesystem::path& input) {
       return Fail(codec_status);
     }
     if (codec.has_value()) {
-       std::cout << "视频编码器: " << codec.value().format << " " << codec->codec << " " << codec.value().width << "x" << codec.value().height << "n";
+       std::cout << "Video codec: " << codec.value().format << " " << codec->codec << " " << codec.value().width << "x" << codec.value().height << "n";
     }
    
 
@@ -113,17 +113,17 @@ int RunCover(const std::filesystem::path& input, const std::filesystem::path& ou
   std::ofstream file(output, std::ios::binary);
   if (!file) {
     return Fail(videobox::Status::Error(videobox::ErrorCode::kIoError,
-                                        "无法写入输出文件: " + output.string()));
+                                        "failed to open output file: " + output.string()));
   }
   file.write(reinterpret_cast<const char*>(cover.data.data()),
              static_cast<std::streamsize>(cover.data.size()));
   if (!file) {
     return Fail(videobox::Status::Error(videobox::ErrorCode::kIoError,
-                                        "写入输出文件失败: " + output.string()));
+                                        "failed to write output file: " + output.string()));
   }
 
-  std::cout << "封面已保存: " << output.string() << " (" << cover.mime_type << ", "
-            << cover.data.size() << " 字节)\n";
+  std::cout << "Cover saved: " << output.string() << " (" << cover.mime_type << ", "
+            << cover.data.size() << " bytes)\n";
   return 0;
 }
 
@@ -132,7 +132,7 @@ int RunFaststart(const std::filesystem::path& input, const std::filesystem::path
   if (!status.ok()) {
     return Fail(status);
   }
-  std::cout << "已生成 faststart 文件: " << output.string() << "\n";
+  std::cout << "Faststart file written: " << output.string() << "\n";
   return 0;
 }
 
@@ -158,24 +158,24 @@ int main(int argc, char** argv) {
 
   if (command == "probe") {
     if (args.size() != 2) {
-      return FailUsage("probe 需要且只接受一个输入文件");
+      return FailUsage("probe requires exactly one input file");
     }
     return RunProbe(args[1]);
   }
 
   if (command == "cover") {
     if (args.size() != 4 || args[2] != "--out") {
-      return FailUsage("cover 的用法为: videobox cover <input> --out <file>");
+      return FailUsage("cover usage: videobox cover <input> --out <file>");
     }
     return RunCover(args[1], args[3]);
   }
 
   if (command == "faststart") {
     if (args.size() != 3) {
-      return FailUsage("faststart 的用法为: videobox faststart <input> <output>");
+      return FailUsage("faststart usage: videobox faststart <input> <output>");
     }
     return RunFaststart(args[1], args[2]);
   }
 
-  return FailUsage("未知命令: " + command);
+  return FailUsage("unknown command: " + command);
 }

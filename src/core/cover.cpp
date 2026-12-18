@@ -130,7 +130,7 @@ Status ExtractCover(const std::filesystem::path& input, CoverImage& cover) {
   // 宽松扫描：容忍尾部非盒子数据（与 probe 一致）；boxes 为空说明首个盒头不可用，防过度宽松
   const Status boxes_status = parser.parse_box_headers(boxes);
   if (!boxes_status.ok() || boxes.empty()) {
-    return Status::Error(ErrorCode::kParseError, "无法解析 MP4 顶层盒子结构");
+    return Status::Error(ErrorCode::kParseError, "failed to parse MP4 top-level boxes");
   }
 
   const BoxHeader* moov = nullptr;
@@ -142,10 +142,10 @@ Status ExtractCover(const std::filesystem::path& input, CoverImage& cover) {
   }
   if (moov == nullptr) {
     return Status::Error(ErrorCode::kUnsupportedFormat,
-                         "不是受支持的 MP4/MOV 文件（缺少 moov）");
+                         "unsupported MP4/MOV file (missing moov)");
   }
   if (BoxTotalSize(*moov) < 8 || BoxTotalSize(*moov) > kMaxMoovSize) {
-    return Status::Error(ErrorCode::kParseError, "moov 盒子大小异常");
+    return Status::Error(ErrorCode::kParseError, "invalid moov box size");
   }
 
   std::vector<BoxHeader> moov_children;
@@ -165,7 +165,7 @@ Status ExtractCover(const std::filesystem::path& input, CoverImage& cover) {
     }
   }
 
-  return Status::Error(ErrorCode::kUnsupportedFormat, "文件中没有内嵌封面");
+  return Status::Error(ErrorCode::kUnsupportedFormat, "no embedded cover in file");
 }
 
 }  // namespace videobox

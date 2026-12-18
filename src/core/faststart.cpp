@@ -137,26 +137,28 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
                       const FaststartOptions& options) {
   std::error_code ec;
   if (!std::filesystem::exists(input, ec)) {
-    return Status::Error(ErrorCode::kIoError, "输入文件不存在: " + input.string());
+    return Status::Error(ErrorCode::kIoError, "input file does not exist: " + input.string());
   }
 
   const auto input_path = std::filesystem::weakly_canonical(input, ec);
   ec.clear();
   const auto output_path = std::filesystem::weakly_canonical(output, ec);
   if (!input_path.empty() && !output_path.empty() && input_path == output_path) {
-    return Status::Error(ErrorCode::kInvalidArgument, "输出文件不能与输入文件相同");
+    return Status::Error(ErrorCode::kInvalidArgument,
+                         "output file must not be the same as input file");
   }
   if (std::filesystem::exists(output, ec) && !options.overwrite) {
-    return Status::Error(ErrorCode::kInvalidArgument, "输出文件已存在: " + output.string());
+    return Status::Error(ErrorCode::kInvalidArgument,
+                         "output file already exists: " + output.string());
   }
 
   std::ifstream in(input, std::ios::binary);
   if (!in) {
-    return Status::Error(ErrorCode::kIoError, "无法打开输入文件: " + input.string());
+    return Status::Error(ErrorCode::kIoError, "failed to open input file: " + input.string());
   }
   const std::uint64_t file_size = std::filesystem::file_size(input, ec);
   if (ec) {
-    return Status::Error(ErrorCode::kIoError, "无法读取文件大小: " + input.string());
+    return Status::Error(ErrorCode::kIoError, "failed to read file size: " + input.string());
   }
 
   Parser parser(input.string());
@@ -169,7 +171,7 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
   // 宽松扫描容忍尾部非盒子数据，与 probe/cover 保持一致；空结果视为首个盒头不可用
   const Status boxes_status = parser.parse_box_headers(boxes);
   if (!boxes_status.ok() || boxes.empty()) {
-    return Status::Error(ErrorCode::kParseError, "无法解析 MP4 顶层盒子结构");
+    return Status::Error(ErrorCode::kParseError, "failed to parse MP4 top-level boxes");
   }
 
   const BoxHeader* moov = nullptr;
@@ -183,23 +185,23 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
   }
   if (moov == nullptr || mdat == nullptr) {
     return Status::Error(ErrorCode::kUnsupportedFormat,
-                         "不是受支持的 MP4/MOV 文件（缺少 moov 或 mdat）");
+                         "unsupported MP4/MOV file (missing moov or mdat)");
   }
   const std::uint64_t moov_size = moov->header_size + moov->data_size;
   if (moov_size < 8 || moov_size > kMaxMoovSize) {
-    return Status::Error(ErrorCode::kParseError, "moov 盒子大小异常");
+    return Status::Error(ErrorCode::kParseError, "invalid moov box size");
   }
 
   // 已经是 faststart 布局，直接原样复制。
   if (moov->offset < mdat->offset) {
     std::ofstream out(output, std::ios::binary | std::ios::trunc);
     if (!out) {
-      return Status::Error(ErrorCode::kIoError, "无法写入输出文件: " + output.string());
+      return Status::Error(ErrorCode::kIoError, "failed to open output file: " + output.string());
     }
     if (!CopyRange(in, out, 0, file_size)) {
       out.close();
       std::filesystem::remove(output, ec);
-      return Status::Error(ErrorCode::kIoError, "写入输出文件失败: " + output.string());
+      return Status::Error(ErrorCode::kIoError, "failed to write output file: " + output.string());
     }
     out.close();
     return Status::Ok();
@@ -207,7 +209,7 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
 
   std::vector<char> moov_data;
   if (!parser.read_range(moov->offset, moov_size, moov_data).ok()) {
-    return Status::Error(ErrorCode::kIoError, "读取 moov 盒子失败");
+    return Status::Error(ErrorCode::kIoError, "failed to read moov box");
   }
 
   // moov 被整体前移到 mdat 之前，位于 [mdat, moov) 区域的数据整体后移 moov_size。
@@ -215,13 +217,14 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
   if (!RewriteChunkOffsets(parser, moov_data, moov->offset, moov_box, mdat->offset, moov->offset,
                            moov_size)) {
     return Status::Error(ErrorCode::kUnsupportedFormat,
-                         "无法重写 chunk 偏移表（结构异常或偏移超出 32 位范围）");
+                         "failed to rewrite chunk offset table "
+                         "(invalid structure or offset exceeds 32-bit range)");
   }
 
   const std::uint64_t moov_end = moov->offset + moov_size;
   std::ofstream out(output, std::ios::binary | std::ios::trunc);
   if (!out) {
-    return Status::Error(ErrorCode::kIoError, "无法写入输出文件: " + output.string());
+    return Status::Error(ErrorCode::kIoError, "failed to open output file: " + output.string());
   }
 
   bool ok = CopyRange(in, out, 0, mdat->offset);
@@ -238,7 +241,7 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
   out.close();
   if (!ok) {
     std::filesystem::remove(output, ec);
-    return Status::Error(ErrorCode::kIoError, "写入输出文件失败: " + output.string());
+    return Status::Error(ErrorCode::kIoError, "failed to write output file: " + output.string());
   }
 
   return Status::Ok();

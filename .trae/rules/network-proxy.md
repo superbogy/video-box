@@ -2,18 +2,18 @@
 alwaysApply: true
 ---
 
-# 网络代理回退规则
+# Network Proxy Fallback Rule
 
-执行需要联网的命令（git clone、curl、wget、包管理器下载、工具链 bootstrap 等）时：
+When running commands that need network access (git clone, curl, wget, package manager downloads, toolchain bootstrap, etc.):
 
-1. 先直接发起请求，不要预先设置代理。
-2. 如果网络不通（连接超时、无法解析主机、连接被拒绝、TLS 握手失败等），
-   为这一条命令临时加上代理环境变量后重试：
+1. Make the request directly first; do not set a proxy in advance.
+2. If the network is unreachable (connection timeout, host cannot be resolved, connection refused, TLS handshake failure, etc.),
+   retry that single command with temporary proxy environment variables:
 
    ```bash
-   http_proxy=http://127.0.0.1:7899 https_proxy=http://127.0.0.1:7899 <命令>
+   http_proxy=http://127.0.0.1:7899 https_proxy=http://127.0.0.1:7899 <command>
    ```
 
-3. 代理只作用于当前命令，不要写入全局环境或配置文件。
-4. 带代理仍然失败时，停止重试并向用户报告失败原因，不要反复重试。
-5. 委派需要联网的子任务时，把本规则写进任务说明，让子代理也能按此回退。
+3. The proxy applies only to the current command; do not write it into the global environment or configuration files.
+4. If it still fails with the proxy, stop retrying and report the failure reason to the user; do not retry repeatedly.
+5. When delegating a subtask that needs network access, include this rule in the task description so the subagent can also fall back this way.

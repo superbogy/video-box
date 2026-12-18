@@ -140,19 +140,19 @@ std::string BuildFaststartResidualMp4(std::uint32_t chunk_offset) {
 
 int main() {
   if (std::string_view(videobox::kVersion).empty()) {
-    std::cerr << "版本号为空\n";
+    std::cerr << "version string is empty\n";
     return 1;
   }
 
   const auto ok = videobox::Status::Ok();
   if (!ok || ok.code() != videobox::ErrorCode::kOk) {
-    std::cerr << "Status::Ok 行为异常\n";
+    std::cerr << "unexpected Status::Ok behavior\n";
     return 1;
   }
 
   const auto error = videobox::Status::Error(videobox::ErrorCode::kIoError, "io failed");
   if (error || error.message() != "io failed") {
-    std::cerr << "Status::Error 行为异常\n";
+    std::cerr << "unexpected Status::Error behavior\n";
     return 1;
   }
 
@@ -168,39 +168,39 @@ int main() {
       "moov",
       24);
   if (!WriteBytes(minimal_path, minimal_mp4)) {
-    std::cerr << "无法写入最小 MP4 样例\n";
+    std::cerr << "failed to write minimal MP4 sample\n";
     return 1;
   }
   {
     videobox::Parser parser(minimal_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "最小 MP4 打开失败\n";
+      std::cerr << "failed to open minimal MP4 sample\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> headers;
     if (!parser.parse_box_headers(headers).ok() || headers.size() != 2 ||
         headers[0].type != "ftyp" || headers[1].type != "moov") {
-      std::cerr << "最小 MP4 顶层 box 解析异常\n";
+      std::cerr << "failed to parse top-level boxes of minimal MP4 sample\n";
       return 1;
     }
     std::optional<videobox::BoxHeader> moov;
     if (!parser.get_moov(moov).ok() || !moov.has_value() || moov->type != "moov") {
-      std::cerr << "最小 MP4 查找 moov 异常\n";
+      std::cerr << "failed to find moov in minimal MP4 sample\n";
       return 1;
     }
     std::string brand;
     if (!parser.parse_ftyp(headers[0], brand).ok() || brand != "isom") {
-      std::cerr << "最小 MP4 parse_ftyp 异常\n";
+      std::cerr << "failed to parse_ftyp in minimal MP4 sample\n";
       return 1;
     }
     videobox::Moov parsed;
     if (!parser.parse_moov(*moov, parsed).ok()) {
-      std::cerr << "最小 MP4 parse_moov 异常\n";
+      std::cerr << "failed to parse_moov in minimal MP4 sample\n";
       return 1;
     }
     std::optional<videobox::VideoCodec> codec;
     if (!parser.get_video_codec(codec).ok() || codec.has_value()) {
-      std::cerr << "最小 MP4 get_video_codec 异常\n";
+      std::cerr << "failed to get_video_codec in minimal MP4 sample\n";
       return 1;
     }
   }
@@ -211,31 +211,31 @@ int main() {
   if (std::filesystem::exists(real_file)) {
     videobox::Parser parser(real_file.string());
     if (!parser.open().ok()) {
-      std::cerr << "真实文件打开失败\n";
+      std::cerr << "failed to open real file\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> headers;
     if (!parser.parse_box_headers(headers).ok() || headers.empty()) {
-      std::cerr << "真实文件顶层 box 解析异常\n";
+      std::cerr << "failed to parse top-level boxes of real file\n";
       return 1;
     }
     std::optional<videobox::BoxHeader> moov;
     if (!parser.get_moov(moov).ok() || !moov.has_value()) {
-      std::cerr << "真实文件查找 moov 异常\n";
+      std::cerr << "failed to find moov in real file\n";
       return 1;
     }
     videobox::Moov parsed;
     if (!parser.parse_moov(*moov, parsed).ok()) {
-      std::cerr << "真实文件 parse_moov 异常\n";
+      std::cerr << "failed to parse_moov in real file\n";
       return 1;
     }
     std::optional<videobox::VideoCodec> codec;
     if (!parser.get_video_codec(codec).ok()) {
-      std::cerr << "真实文件 get_video_codec 异常\n";
+      std::cerr << "failed to get_video_codec in real file\n";
       return 1;
     }
   } else {
-    std::cout << "跳过: files/test1.mp4 不存在\n";
+    std::cout << "skipped: files/test1.mp4 does not exist\n";
   }
 
   // Parser 回归用例 3：文件不存在 -> kIoError
@@ -246,7 +246,7 @@ int main() {
     const auto status = parser.open();
     if (status.ok() || status.code() != videobox::ErrorCode::kIoError ||
         status.message().find(missing_path.string()) == std::string::npos) {
-      std::cerr << "不存在文件未返回 kIoError\n";
+      std::cerr << "missing file did not return kIoError\n";
       return 1;
     }
   }
@@ -255,20 +255,20 @@ int main() {
   const std::filesystem::path bad_size_path = "/tmp/videobox_smoke_bad_size.mp4";
   std::filesystem::remove(bad_size_path);
   if (!WriteBytes(bad_size_path, std::string("\x00\x00\x00\x04" "ftyp", 8))) {
-    std::cerr << "无法写入非法 size 样例\n";
+    std::cerr << "failed to write invalid-size sample\n";
     return 1;
   }
   {
     videobox::Parser parser(bad_size_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "非法 size 样例打开失败\n";
+      std::cerr << "failed to open invalid-size sample\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> headers;
     const auto status = parser.parse_box_headers(headers);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
         status.message().find(bad_size_path.string()) == std::string::npos) {
-      std::cerr << "非法 size 未返回 kParseError\n";
+      std::cerr << "invalid size did not return kParseError\n";
       return 1;
     }
   }
@@ -277,20 +277,20 @@ int main() {
   const std::filesystem::path bad_largesize_path = "/tmp/videobox_smoke_bad_largesize.mp4";
   std::filesystem::remove(bad_largesize_path);
   if (!WriteBytes(bad_largesize_path, std::string("\x00\x00\x00\x01" "ftyp", 8))) {
-    std::cerr << "无法写入 largesize 越界样例\n";
+    std::cerr << "failed to write out-of-bounds largesize sample\n";
     return 1;
   }
   {
     videobox::Parser parser(bad_largesize_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "largesize 越界样例打开失败\n";
+      std::cerr << "failed to open out-of-bounds largesize sample\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> headers;
     const auto status = parser.parse_box_headers(headers);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
         status.message().find(bad_largesize_path.string()) == std::string::npos) {
-      std::cerr << "largesize 越界未返回 kParseError\n";
+      std::cerr << "out-of-bounds largesize did not return kParseError\n";
       return 1;
     }
   }
@@ -301,58 +301,58 @@ int main() {
   const std::string top_boxes_mp4 =
       MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) + MakeBox("moov", "");
   if (!WriteBytes(top_boxes_path, top_boxes_mp4)) {
-    std::cerr << "无法写入顶层盒子样例\n";
+    std::cerr << "failed to write top-level box sample\n";
     return 1;
   }
   {
     videobox::Parser parser(top_boxes_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "顶层盒子样例打开失败\n";
+      std::cerr << "failed to open top-level box sample\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> boxes;
     if (!parser.parse_top_level_boxes(boxes).ok() || boxes.size() != 2 ||
         boxes[0].type != "ftyp" || boxes[1].type != "moov" || boxes[0].offset != 0 ||
         boxes[1].offset != 16 || boxes[1].data_start != 24 || boxes[1].data_size != 0) {
-      std::cerr << "parse_top_level_boxes 正常路径异常\n";
+      std::cerr << "parse_top_level_boxes normal path failed\n";
       return 1;
     }
   }
   const std::filesystem::path top_boxes_tail_path = "/tmp/videobox_smoke_top_boxes_tail.mp4";
   std::filesystem::remove(top_boxes_tail_path);
   if (!WriteBytes(top_boxes_tail_path, top_boxes_mp4 + "xyz")) {
-    std::cerr << "无法写入尾部残余样例\n";
+    std::cerr << "failed to write trailing-residual sample\n";
     return 1;
   }
   {
     videobox::Parser parser(top_boxes_tail_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "尾部残余样例打开失败\n";
+      std::cerr << "failed to open trailing-residual sample\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> boxes;
     const auto status = parser.parse_top_level_boxes(boxes);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError) {
-      std::cerr << "parse_top_level_boxes 尾部残余未返回 kParseError\n";
+      std::cerr << "parse_top_level_boxes did not return kParseError on trailing residual\n";
       return 1;
     }
   }
   const std::filesystem::path top_boxes_over_path = "/tmp/videobox_smoke_top_boxes_over.mp4";
   std::filesystem::remove(top_boxes_over_path);
   if (!WriteBytes(top_boxes_over_path, std::string("\x00\x00\x00\x64" "ftyp", 8))) {
-    std::cerr << "无法写入越界盒子样例\n";
+    std::cerr << "failed to write out-of-bounds box sample\n";
     return 1;
   }
   {
     videobox::Parser parser(top_boxes_over_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "越界盒子样例打开失败\n";
+      std::cerr << "failed to open out-of-bounds box sample\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> boxes;
     const auto status = parser.parse_top_level_boxes(boxes);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError) {
-      std::cerr << "parse_top_level_boxes 越界盒子未返回 kParseError\n";
+      std::cerr << "parse_top_level_boxes did not return kParseError on out-of-bounds box\n";
       return 1;
     }
   }
@@ -361,49 +361,49 @@ int main() {
   const std::filesystem::path range_path = "/tmp/videobox_smoke_range.mp4";
   std::filesystem::remove(range_path);
   if (!WriteBytes(range_path, BigEndianU32(0x01020304u) + "abcd")) {
-    std::cerr << "无法写入区间读取样例\n";
+    std::cerr << "failed to write range-read sample\n";
     return 1;
   }
   {
     videobox::Parser parser(range_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "区间读取样例打开失败\n";
+      std::cerr << "failed to open range-read sample\n";
       return 1;
     }
     std::vector<char> out;
     if (!parser.read_range(2, 4, out).ok() || std::string(out.begin(), out.end()) != "\x03\x04" "ab") {
-      std::cerr << "read_range 正常路径异常\n";
+      std::cerr << "read_range normal path failed\n";
       return 1;
     }
     std::uint32_t value = 0;
     if (!parser.read_u32(0, value).ok() || value != 0x01020304u) {
-      std::cerr << "read_u32 正常路径异常\n";
+      std::cerr << "read_u32 normal path failed\n";
       return 1;
     }
   }
   {
     videobox::Parser parser(range_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "区间读取越界样例打开失败\n";
+      std::cerr << "failed to open out-of-bounds range-read sample\n";
       return 1;
     }
     std::vector<char> out;
     const auto status = parser.read_range(4, 5, out);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError) {
-      std::cerr << "read_range 越界未返回 kParseError\n";
+      std::cerr << "read_range did not return kParseError on out-of-bounds range\n";
       return 1;
     }
   }
   {
     videobox::Parser parser(range_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "read_u32 越界样例打开失败\n";
+      std::cerr << "failed to open out-of-bounds read_u32 sample\n";
       return 1;
     }
     std::uint32_t value = 0;
     const auto status = parser.read_u32(6, value);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError) {
-      std::cerr << "read_u32 越界未返回 kParseError\n";
+      std::cerr << "read_u32 did not return kParseError on out-of-bounds offset\n";
       return 1;
     }
   }
@@ -415,14 +415,14 @@ int main() {
     if (!parser.write_u32(buffer, 0, 0x01020304u).ok() ||
         std::string(buffer.begin(), buffer.end()) !=
             BigEndianU32(0x01020304u) + std::string(4, '\0')) {
-      std::cerr << "write_u32 写入异常\n";
+      std::cerr << "write_u32 write failed\n";
       return 1;
     }
     std::vector<char> buffer64(8, '\0');
     if (!parser.write_u64(buffer64, 0, 0x0102030405060708ull).ok() ||
         std::string(buffer64.begin(), buffer64.end()) !=
             std::string("\x01\x02\x03\x04\x05\x06\x07\x08", 8)) {
-      std::cerr << "write_u64 写入异常\n";
+      std::cerr << "write_u64 write failed\n";
       return 1;
     }
     std::vector<char> guard = buffer;
@@ -431,7 +431,7 @@ int main() {
     if (u32_status.ok() || u32_status.code() != videobox::ErrorCode::kParseError ||
         u64_status.ok() || u64_status.code() != videobox::ErrorCode::kParseError ||
         guard != buffer) {
-      std::cerr << "write_u32/write_u64 越界处理异常\n";
+      std::cerr << "write_u32/write_u64 out-of-bounds handling failed\n";
       return 1;
     }
   }
@@ -441,7 +441,7 @@ int main() {
   std::filesystem::remove(cover_jpeg_path);
   const std::string jpeg_bytes = "\xFF\xD8\xFF\xE0" "jpeg-test-cover";
   if (!WriteBytes(cover_jpeg_path, BuildCoverMp4(13, jpeg_bytes))) {
-    std::cerr << "无法写入封面 JPEG 样例\n";
+    std::cerr << "failed to write JPEG cover sample\n";
     return 1;
   }
   {
@@ -450,7 +450,7 @@ int main() {
     if (!status.ok() || cover.mime_type != "image/jpeg" ||
         std::string(cover.data.begin(), cover.data.end()) != jpeg_bytes || cover.width != 0 ||
         cover.height != 0) {
-      std::cerr << "JPEG 封面提取异常\n";
+      std::cerr << "JPEG cover extraction failed\n";
       return 1;
     }
   }
@@ -460,7 +460,7 @@ int main() {
   std::filesystem::remove(cover_png_path);
   const std::string png_bytes = "\x89PNG\r\n\x1a\n" "png-test-cover";
   if (!WriteBytes(cover_png_path, BuildCoverMp4(14, png_bytes))) {
-    std::cerr << "无法写入封面 PNG 样例\n";
+    std::cerr << "failed to write PNG cover sample\n";
     return 1;
   }
   {
@@ -468,7 +468,7 @@ int main() {
     const auto status = videobox::ExtractCover(cover_png_path, cover);
     if (!status.ok() || cover.mime_type != "image/png" ||
         std::string(cover.data.begin(), cover.data.end()) != png_bytes) {
-      std::cerr << "PNG 封面提取异常\n";
+      std::cerr << "PNG cover extraction failed\n";
       return 1;
     }
   }
@@ -479,7 +479,7 @@ int main() {
   const std::string no_cover_mp4 =
       MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) + MakeBox("moov", "");
   if (!WriteBytes(cover_none_path, no_cover_mp4)) {
-    std::cerr << "无法写入无封面样例\n";
+    std::cerr << "failed to write no-cover sample\n";
     return 1;
   }
   {
@@ -487,7 +487,7 @@ int main() {
     const auto status = videobox::ExtractCover(cover_none_path, cover);
     if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
         status.message() != "no embedded cover in file") {
-      std::cerr << "无封面文件未返回预期错误\n";
+      std::cerr << "no-cover file did not return the expected error\n";
       return 1;
     }
   }
@@ -499,30 +499,30 @@ int main() {
   std::filesystem::remove(fs_out_path);
   const std::uint32_t old_chunk_offset = 24;
   if (!WriteBytes(fs_in_path, BuildFaststartMp4(old_chunk_offset))) {
-    std::cerr << "无法写入 faststart 输入样例\n";
+    std::cerr << "failed to write faststart input sample\n";
     return 1;
   }
   {
     const auto status = videobox::ApplyFaststart(fs_in_path, fs_out_path);
     if (!status.ok() || !std::filesystem::exists(fs_out_path)) {
-      std::cerr << "faststart 重排失败\n";
+      std::cerr << "faststart reorder failed\n";
       return 1;
     }
     videobox::Parser parser(fs_out_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "faststart 输出打开失败\n";
+      std::cerr << "failed to open faststart output\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> boxes;
     if (!parser.parse_top_level_boxes(boxes).ok() || boxes.size() != 3 ||
         boxes[0].type != "ftyp" || boxes[1].type != "moov" || boxes[2].type != "mdat") {
-      std::cerr << "faststart 输出顶层盒子顺序异常\n";
+      std::cerr << "unexpected top-level box order in faststart output\n";
       return 1;
     }
     const std::uint64_t moov_size =
         boxes[1].data_start + boxes[1].data_size - boxes[1].offset;
     if (moov_size != 60) {
-      std::cerr << "faststart 输出 moov 大小异常\n";
+      std::cerr << "unexpected moov size in faststart output\n";
       return 1;
     }
     std::optional<videobox::BoxHeader> trak;
@@ -535,13 +535,13 @@ int main() {
         !parser.find_child(*mdia, "minf", minf).ok() || !minf.has_value() ||
         !parser.find_child(*minf, "stbl", stbl).ok() || !stbl.has_value() ||
         !parser.find_child(*stbl, "stco", stco).ok() || !stco.has_value()) {
-      std::cerr << "faststart 输出缺少 stco 路径\n";
+      std::cerr << "stco path missing in faststart output\n";
       return 1;
     }
     std::vector<std::uint32_t> offsets;
     if (!parser.parse_stco(*stco, offsets).ok() || offsets.size() != 1 ||
         offsets[0] != old_chunk_offset + moov_size) {
-      std::cerr << "faststart stco 偏移重写异常\n";
+      std::cerr << "faststart stco offset rewrite failed\n";
       return 1;
     }
   }
@@ -555,13 +555,13 @@ int main() {
       MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) + MakeBox("moov", "") +
       MakeBox("mdat", "0123456789abcdef");
   if (!WriteBytes(fs_ready_in, ready_mp4)) {
-    std::cerr << "无法写入已是 faststart 样例\n";
+    std::cerr << "failed to write already-faststart sample\n";
     return 1;
   }
   {
     const auto status = videobox::ApplyFaststart(fs_ready_in, fs_ready_out);
     if (!status.ok() || ReadFileBytes(fs_ready_out) != ready_mp4) {
-      std::cerr << "已是 faststart 的输出未逐字节一致\n";
+      std::cerr << "already-faststart output is not byte-identical\n";
       return 1;
     }
   }
@@ -570,13 +570,13 @@ int main() {
   const std::filesystem::path fs_exists_out = "/tmp/videobox_smoke_faststart_exists_out.mp4";
   std::filesystem::remove(fs_exists_out);
   if (!WriteBytes(fs_exists_out, "existing")) {
-    std::cerr << "无法写入已存在输出样例\n";
+    std::cerr << "failed to write existing-output sample\n";
     return 1;
   }
   {
     const auto status = videobox::ApplyFaststart(fs_in_path, fs_exists_out);
     if (status.ok() || status.code() != videobox::ErrorCode::kInvalidArgument) {
-      std::cerr << "输出已存在时未返回 kInvalidArgument\n";
+      std::cerr << "existing output did not return kInvalidArgument\n";
       return 1;
     }
   }
@@ -586,7 +586,7 @@ int main() {
   std::filesystem::remove(cover_large_path);
   const std::string large_jpeg = "\xFF\xD8\xFF\xE0" "largesize-cover";
   if (!WriteBytes(cover_large_path, BuildCoverLargeMp4(13, large_jpeg))) {
-    std::cerr << "无法写入 largesize 封面样例\n";
+    std::cerr << "failed to write largesize cover sample\n";
     return 1;
   }
   {
@@ -594,7 +594,7 @@ int main() {
     const auto status = videobox::ExtractCover(cover_large_path, cover);
     if (!status.ok() || cover.mime_type != "image/jpeg" ||
         std::string(cover.data.begin(), cover.data.end()) != large_jpeg) {
-      std::cerr << "largesize 封面提取异常\n";
+      std::cerr << "largesize cover extraction failed\n";
       return 1;
     }
   }
@@ -605,29 +605,29 @@ int main() {
   std::filesystem::remove(fs_large_in);
   std::filesystem::remove(fs_large_out);
   if (!WriteBytes(fs_large_in, BuildFaststartLargeMp4(old_chunk_offset))) {
-    std::cerr << "无法写入 largesize faststart 输入样例\n";
+    std::cerr << "failed to write largesize faststart input sample\n";
     return 1;
   }
   {
     const auto status = videobox::ApplyFaststart(fs_large_in, fs_large_out);
     if (!status.ok() || !std::filesystem::exists(fs_large_out)) {
-      std::cerr << "largesize faststart 重排失败\n";
+      std::cerr << "largesize faststart reorder failed\n";
       return 1;
     }
     videobox::Parser parser(fs_large_out.string());
     if (!parser.open().ok()) {
-      std::cerr << "largesize faststart 输出打开失败\n";
+      std::cerr << "failed to open largesize faststart output\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> boxes;
     if (!parser.parse_top_level_boxes(boxes).ok() || boxes.size() != 3 ||
         boxes[0].type != "ftyp" || boxes[1].type != "moov" || boxes[2].type != "mdat") {
-      std::cerr << "largesize faststart 输出顶层盒子顺序异常\n";
+      std::cerr << "unexpected top-level box order in largesize faststart output\n";
       return 1;
     }
     const std::uint64_t moov_size = boxes[1].header_size + boxes[1].data_size;
     if (moov_size != 68) {
-      std::cerr << "largesize faststart 输出 moov 大小异常\n";
+      std::cerr << "unexpected moov size in largesize faststart output\n";
       return 1;
     }
     std::optional<videobox::BoxHeader> trak;
@@ -641,13 +641,13 @@ int main() {
         !minf.has_value() || !parser.find_child(*minf, "stbl", stbl).ok() ||
         !stbl.has_value() || !parser.find_child(*stbl, "stco", stco).ok() ||
         !stco.has_value()) {
-      std::cerr << "largesize faststart 输出缺少 stco 路径\n";
+      std::cerr << "stco path missing in largesize faststart output\n";
       return 1;
     }
     std::vector<std::uint32_t> offsets;
     if (!parser.parse_stco(*stco, offsets).ok() || offsets.size() != 1 ||
         offsets[0] != old_chunk_offset + moov_size) {
-      std::cerr << "largesize faststart stco 偏移重写异常\n";
+      std::cerr << "largesize faststart stco offset rewrite failed\n";
       return 1;
     }
   }
@@ -658,13 +658,13 @@ int main() {
   const std::string size0_mp4 = MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) +
                                 std::string("\x00\x00\x00\x00" "mdat", 8) + "abcd";
   if (!WriteBytes(top_size0_path, size0_mp4)) {
-    std::cerr << "无法写入顶层 size==0 样例\n";
+    std::cerr << "failed to write top-level size==0 sample\n";
     return 1;
   }
   {
     videobox::Parser parser(top_size0_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "顶层 size==0 样例打开失败\n";
+      std::cerr << "failed to open top-level size==0 sample\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> headers;
@@ -672,7 +672,7 @@ int main() {
         headers[1].type != "mdat" || headers[1].offset != 16 ||
         headers[1].header_size != 8 || headers[1].data_size != 4 ||
         headers[1].data_start + headers[1].data_size != size0_mp4.size()) {
-      std::cerr << "顶层 size==0 解析异常\n";
+      std::cerr << "failed to parse top-level size==0 sample\n";
       return 1;
     }
   }
@@ -681,7 +681,7 @@ int main() {
     const auto status = videobox::ExtractCover(top_size0_path, cover);
     if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
         status.message() != "unsupported MP4/MOV file (missing moov)") {
-      std::cerr << "顶层 size==0 的 ExtractCover 错误异常\n";
+      std::cerr << "unexpected ExtractCover error for top-level size==0 sample\n";
       return 1;
     }
   }
@@ -692,7 +692,7 @@ int main() {
   std::filesystem::remove(fs_residual_in);
   std::filesystem::remove(fs_residual_out);
   if (!WriteBytes(fs_residual_in, BuildFaststartResidualMp4(old_chunk_offset))) {
-    std::cerr << "无法写入容器尾部残余样例\n";
+    std::cerr << "failed to write container trailing-residual sample\n";
     return 1;
   }
   {
@@ -702,7 +702,7 @@ int main() {
             "failed to rewrite chunk offset table "
             "(invalid structure or offset exceeds 32-bit range)" ||
         std::filesystem::exists(fs_residual_out)) {
-      std::cerr << "容器尾部残余未按预期报错\n";
+      std::cerr << "container trailing residual did not fail as expected\n";
       return 1;
     }
   }
@@ -714,13 +714,13 @@ int main() {
       MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) +
       MakeLargeBox("mdat", "0123456789abcdef");
   if (!WriteBytes(top_large_path, top_large_mp4)) {
-    std::cerr << "无法写入顶层 largesize 样例\n";
+    std::cerr << "failed to write top-level largesize sample\n";
     return 1;
   }
   {
     videobox::Parser parser(top_large_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "顶层 largesize 样例打开失败\n";
+      std::cerr << "failed to open top-level largesize sample\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> headers;
@@ -728,7 +728,7 @@ int main() {
         headers[0].type != "ftyp" || headers[1].type != "mdat" ||
         headers[1].header_size != 16 || headers[1].offset != 16 ||
         headers[1].data_size != 16) {
-      std::cerr << "顶层 largesize mdat 计数异常\n";
+      std::cerr << "unexpected top-level largesize mdat count\n";
       return 1;
     }
   }
@@ -738,7 +738,7 @@ int main() {
   std::filesystem::remove(cover_tail_junk_path);
   if (!WriteBytes(cover_tail_junk_path,
                   BuildCoverMp4(13, jpeg_bytes) + std::string("\x00\x00\x00\x04junk", 8))) {
-    std::cerr << "无法写入尾部非法盒头封面样例\n";
+    std::cerr << "failed to write trailing-invalid-box cover sample\n";
     return 1;
   }
   {
@@ -747,7 +747,7 @@ int main() {
     if (!status.ok() || cover.mime_type != "image/jpeg" ||
         std::string(cover.data.begin(), cover.data.end()) != jpeg_bytes || cover.width != 0 ||
         cover.height != 0) {
-      std::cerr << "尾部非法盒头封面的封面提取异常\n";
+      std::cerr << "cover extraction failed for trailing invalid box sample\n";
       return 1;
     }
   }
@@ -756,7 +756,7 @@ int main() {
   const std::filesystem::path cover_tail_residual_path = "/tmp/vb08_cover_tail_residual.mp4";
   std::filesystem::remove(cover_tail_residual_path);
   if (!WriteBytes(cover_tail_residual_path, BuildCoverMp4(14, png_bytes) + "xyz")) {
-    std::cerr << "无法写入尾部残余封面样例\n";
+    std::cerr << "failed to write trailing-residual cover sample\n";
     return 1;
   }
   {
@@ -764,7 +764,7 @@ int main() {
     const auto status = videobox::ExtractCover(cover_tail_residual_path, cover);
     if (!status.ok() || cover.mime_type != "image/png" ||
         std::string(cover.data.begin(), cover.data.end()) != png_bytes) {
-      std::cerr << "尾部残余封面的封面提取异常\n";
+      std::cerr << "cover extraction failed for trailing residual sample\n";
       return 1;
     }
   }
@@ -782,7 +782,7 @@ int main() {
       MakeBox("mdat", "0123456789abcdef") + mdat_tail_moov +
       std::string("\x00\x00\x00\x04junk", 8);
   if (!WriteBytes(cover_mdat_tail_path, mdat_tail_mp4)) {
-    std::cerr << "无法写入 moov 后置尾部非法盒头样例\n";
+    std::cerr << "failed to write moov-last trailing-invalid-box sample\n";
     return 1;
   }
   {
@@ -790,7 +790,7 @@ int main() {
     const auto status = videobox::ExtractCover(cover_mdat_tail_path, cover);
     if (!status.ok() || cover.mime_type != "image/jpeg" ||
         std::string(cover.data.begin(), cover.data.end()) != jpeg_bytes) {
-      std::cerr << "moov 后置尾部非法盒头的封面提取异常\n";
+      std::cerr << "cover extraction failed for moov-last trailing invalid box sample\n";
       return 1;
     }
   }
@@ -802,7 +802,7 @@ int main() {
       MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) + MakeBox("moov", "") +
       std::string("\x00\x00\x00\x04junk", 8);
   if (!WriteBytes(cover_tail_junk_none_path, tail_junk_no_cover_mp4)) {
-    std::cerr << "无法写入尾部非法盒头无封面样例\n";
+    std::cerr << "failed to write trailing-invalid-box no-cover sample\n";
     return 1;
   }
   {
@@ -810,7 +810,7 @@ int main() {
     const auto status = videobox::ExtractCover(cover_tail_junk_none_path, cover);
     if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
         status.message() != "no embedded cover in file") {
-      std::cerr << "尾部非法盒头无封面未返回预期错误\n";
+      std::cerr << "trailing-invalid-box no-cover file did not return the expected error\n";
       return 1;
     }
   }
@@ -819,7 +819,7 @@ int main() {
   const std::filesystem::path cover_bad_first_path = "/tmp/vb08_cover_bad_first.mp4";
   std::filesystem::remove(cover_bad_first_path);
   if (!WriteBytes(cover_bad_first_path, std::string("\x00\x00\x00\x04" "ftyp", 8))) {
-    std::cerr << "无法写入首盒非法样例\n";
+    std::cerr << "failed to write invalid-first-box sample\n";
     return 1;
   }
   {
@@ -827,7 +827,7 @@ int main() {
     const auto status = videobox::ExtractCover(cover_bad_first_path, cover);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
         status.message() != "failed to parse MP4 top-level boxes") {
-      std::cerr << "首盒非法的封面提取未返回预期错误\n";
+      std::cerr << "cover extraction of invalid-first-box file did not return the expected error\n";
       return 1;
     }
   }
@@ -836,7 +836,7 @@ int main() {
   const std::filesystem::path cover_short_path = "/tmp/vb08_cover_short.mp4";
   std::filesystem::remove(cover_short_path);
   if (!WriteBytes(cover_short_path, "abc")) {
-    std::cerr << "无法写入不足 8 字节样例\n";
+    std::cerr << "failed to write shorter-than-8-bytes sample\n";
     return 1;
   }
   {
@@ -844,7 +844,8 @@ int main() {
     const auto status = videobox::ExtractCover(cover_short_path, cover);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
         status.message() != "failed to parse MP4 top-level boxes") {
-      std::cerr << "不足 8 字节文件的封面提取未返回预期错误\n";
+      std::cerr
+          << "cover extraction of file shorter than 8 bytes did not return the expected error\n";
       return 1;
     }
   }
@@ -853,19 +854,19 @@ int main() {
   const std::filesystem::path cover_strict_path = "/tmp/vb08_cover_strict.mp4";
   std::filesystem::remove(cover_strict_path);
   if (!WriteBytes(cover_strict_path, BuildCoverMp4(13, jpeg_bytes) + "xyz")) {
-    std::cerr << "无法写入严格 API 对照样例\n";
+    std::cerr << "failed to write strict API control sample\n";
     return 1;
   }
   {
     videobox::Parser parser(cover_strict_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "严格 API 对照样例打开失败\n";
+      std::cerr << "failed to open strict API control sample\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> boxes;
     const auto status = parser.parse_top_level_boxes(boxes);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError) {
-      std::cerr << "parse_top_level_boxes 尾部残余语义被放宽\n";
+      std::cerr << "parse_top_level_boxes trailing-residual semantics were relaxed\n";
       return 1;
     }
   }
@@ -877,13 +878,13 @@ int main() {
   std::filesystem::remove(fs_tail_in_path);
   std::filesystem::remove(fs_tail_out_path);
   if (!WriteBytes(fs_tail_in_path, BuildFaststartMp4(old_chunk_offset) + fs_tail_junk)) {
-    std::cerr << "无法写入尾部非法盒头 faststart 输入样例\n";
+    std::cerr << "failed to write trailing-invalid-box faststart input sample\n";
     return 1;
   }
   {
     const auto status = videobox::ApplyFaststart(fs_tail_in_path, fs_tail_out_path);
     if (!status.ok() || !std::filesystem::exists(fs_tail_out_path)) {
-      std::cerr << "尾部非法盒头 faststart 重排失败: " << status.message() << "\n";
+      std::cerr << "trailing-invalid-box faststart reorder failed: " << status.message() << "\n";
       return 1;
     }
     const std::string tail_in_bytes = ReadFileBytes(fs_tail_in_path);
@@ -891,27 +892,27 @@ int main() {
     if (tail_out_bytes.size() != tail_in_bytes.size() ||
         tail_out_bytes.compare(tail_out_bytes.size() - fs_tail_junk.size(), fs_tail_junk.size(),
                                fs_tail_junk) != 0) {
-      std::cerr << "尾部非法盒头 faststart 输出大小或尾部垃圾异常\n";
+      std::cerr << "unexpected trailing-invalid-box faststart output size or trailing garbage\n";
       return 1;
     }
     videobox::Parser parser(fs_tail_out_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "尾部非法盒头 faststart 输出打开失败\n";
+      std::cerr << "failed to open trailing-invalid-box faststart output\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> boxes;
     if (!parser.parse_box_headers(boxes).ok() || boxes.size() != 3 ||
         boxes[0].type != "ftyp" || boxes[1].type != "moov" || boxes[2].type != "mdat") {
-      std::cerr << "尾部非法盒头 faststart 输出顶层盒子顺序异常\n";
+      std::cerr << "unexpected top-level box order in trailing-invalid-box faststart output\n";
       return 1;
     }
     if (!(boxes[1].offset < boxes[2].offset)) {
-      std::cerr << "尾部非法盒头 faststart 输出 moov 未前移\n";
+      std::cerr << "moov was not moved to front in trailing-invalid-box faststart output\n";
       return 1;
     }
     const std::uint64_t moov_size = boxes[1].data_start + boxes[1].data_size - boxes[1].offset;
     if (boxes[2].offset != boxes[1].data_start + boxes[1].data_size) {
-      std::cerr << "尾部非法盒头 faststart 输出 mdat 偏移异常\n";
+      std::cerr << "unexpected mdat offset in trailing-invalid-box faststart output\n";
       return 1;
     }
     std::optional<videobox::BoxHeader> trak;
@@ -924,13 +925,13 @@ int main() {
         !parser.find_child(*mdia, "minf", minf).ok() || !minf.has_value() ||
         !parser.find_child(*minf, "stbl", stbl).ok() || !stbl.has_value() ||
         !parser.find_child(*stbl, "stco", stco).ok() || !stco.has_value()) {
-      std::cerr << "尾部非法盒头 faststart 输出缺少 stco 路径\n";
+      std::cerr << "stco path missing in trailing-invalid-box faststart output\n";
       return 1;
     }
     std::vector<std::uint32_t> offsets;
     if (!parser.parse_stco(*stco, offsets).ok() || offsets.size() != 1 ||
         offsets[0] != old_chunk_offset + moov_size) {
-      std::cerr << "尾部非法盒头 faststart stco 偏移重写异常\n";
+      std::cerr << "trailing-invalid-box faststart stco offset rewrite failed\n";
       return 1;
     }
   }
@@ -944,14 +945,14 @@ int main() {
       MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) + MakeBox("moov", "") +
       MakeBox("mdat", "0123456789abcdef") + fs_tail_junk;
   if (!WriteBytes(fs_ready_junk_in_path, ready_junk_mp4)) {
-    std::cerr << "无法写入已 faststart 尾部非法盒头样例\n";
+    std::cerr << "failed to write already-faststart trailing-invalid-box sample\n";
     return 1;
   }
   {
     const auto status = videobox::ApplyFaststart(fs_ready_junk_in_path, fs_ready_junk_out_path);
     if (!status.ok() || !std::filesystem::exists(fs_ready_junk_out_path) ||
         ReadFileBytes(fs_ready_junk_out_path) != ready_junk_mp4) {
-      std::cerr << "已 faststart 尾部非法盒头未逐字节一致\n";
+      std::cerr << "already-faststart trailing-invalid-box output is not byte-identical\n";
       return 1;
     }
   }
@@ -965,7 +966,7 @@ int main() {
       MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) + MakeBox("moov", "") +
       MakeBox("mdat", "0123456789abcdef") + "xyz";
   if (!WriteBytes(fs_ready_residual_in_path, ready_residual_mp4)) {
-    std::cerr << "无法写入已 faststart 尾部残余样例\n";
+    std::cerr << "failed to write already-faststart trailing-residual sample\n";
     return 1;
   }
   {
@@ -973,7 +974,7 @@ int main() {
         videobox::ApplyFaststart(fs_ready_residual_in_path, fs_ready_residual_out_path);
     if (!status.ok() || !std::filesystem::exists(fs_ready_residual_out_path) ||
         ReadFileBytes(fs_ready_residual_out_path) != ready_residual_mp4) {
-      std::cerr << "已 faststart 尾部残余未逐字节一致\n";
+      std::cerr << "already-faststart trailing-residual output is not byte-identical\n";
       return 1;
     }
   }
@@ -984,7 +985,7 @@ int main() {
   std::filesystem::remove(fs_empty_in_path);
   std::filesystem::remove(fs_empty_out_path);
   if (!WriteBytes(fs_empty_in_path, "")) {
-    std::cerr << "无法写入空文件样例\n";
+    std::cerr << "failed to write empty-file sample\n";
     return 1;
   }
   {
@@ -992,7 +993,7 @@ int main() {
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
         status.message() != "failed to parse MP4 top-level boxes" ||
         std::filesystem::exists(fs_empty_out_path)) {
-      std::cerr << "空文件 faststart 未返回预期错误\n";
+      std::cerr << "faststart on empty file did not return the expected error\n";
       return 1;
     }
   }
@@ -1003,7 +1004,7 @@ int main() {
   std::filesystem::remove(fs_bad_first_in_path);
   std::filesystem::remove(fs_bad_first_out_path);
   if (!WriteBytes(fs_bad_first_in_path, std::string("\x00\x00\x00\x04" "ftyp", 8))) {
-    std::cerr << "无法写入首盒非法 faststart 样例\n";
+    std::cerr << "failed to write invalid-first-box faststart sample\n";
     return 1;
   }
   {
@@ -1011,7 +1012,7 @@ int main() {
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
         status.message() != "failed to parse MP4 top-level boxes" ||
         std::filesystem::exists(fs_bad_first_out_path)) {
-      std::cerr << "首盒非法 faststart 未返回预期错误\n";
+      std::cerr << "faststart on invalid-first-box file did not return the expected error\n";
       return 1;
     }
   }
@@ -1025,7 +1026,7 @@ int main() {
       MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) +
       MakeBox("mdat", "0123456789abcdef") + fs_tail_junk;
   if (!WriteBytes(fs_missing_moov_in_path, missing_moov_mp4)) {
-    std::cerr << "无法写入缺少 moov 样例\n";
+    std::cerr << "failed to write missing-moov sample\n";
     return 1;
   }
   {
@@ -1033,7 +1034,7 @@ int main() {
     if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
         status.message() != "unsupported MP4/MOV file (missing moov or mdat)" ||
         std::filesystem::exists(fs_missing_moov_out_path)) {
-      std::cerr << "缺少 moov 的 faststart 未返回预期错误\n";
+      std::cerr << "faststart on missing-moov file did not return the expected error\n";
       return 1;
     }
   }
@@ -1047,7 +1048,7 @@ int main() {
       MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) +
       MakeBox("mdat", "0123456789abcdef") + fs_tail_junk + MakeBox("moov", "");
   if (!WriteBytes(fs_junk_between_in_path, junk_between_mp4)) {
-    std::cerr << "无法写入 mdat 与 moov 之间垃圾样例\n";
+    std::cerr << "failed to write garbage-between-mdat-and-moov sample\n";
     return 1;
   }
   {
@@ -1056,7 +1057,8 @@ int main() {
     if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
         status.message() != "unsupported MP4/MOV file (missing moov or mdat)" ||
         std::filesystem::exists(fs_junk_between_out_path)) {
-      std::cerr << "mdat 与 moov 之间垃圾的 faststart 未返回预期错误\n";
+      std::cerr << "faststart on file with garbage between mdat and moov did not return the "
+                   "expected error\n";
       return 1;
     }
   }
@@ -1065,19 +1067,19 @@ int main() {
   const std::filesystem::path fs_strict_tail_path = "/tmp/vb09_fs_strict_tail.mp4";
   std::filesystem::remove(fs_strict_tail_path);
   if (!WriteBytes(fs_strict_tail_path, BuildFaststartMp4(old_chunk_offset) + fs_tail_junk)) {
-    std::cerr << "无法写入尾部非法盒头严格 API 样例\n";
+    std::cerr << "failed to write trailing-invalid-box strict API sample\n";
     return 1;
   }
   {
     videobox::Parser parser(fs_strict_tail_path.string());
     if (!parser.open().ok()) {
-      std::cerr << "尾部非法盒头严格 API 样例打开失败\n";
+      std::cerr << "failed to open trailing-invalid-box strict API sample\n";
       return 1;
     }
     std::vector<videobox::BoxHeader> boxes;
     const auto status = parser.parse_top_level_boxes(boxes);
     if (status.ok() || status.code() != videobox::ErrorCode::kParseError) {
-      std::cerr << "parse_top_level_boxes 尾部非法盒头语义被放宽\n";
+      std::cerr << "parse_top_level_boxes trailing invalid box semantics were relaxed\n";
       return 1;
     }
   }

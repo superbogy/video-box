@@ -18,7 +18,7 @@ int g_failures = 0;
 #define CHECK(condition)                                                             \
   do {                                                                              \
     if (!(condition)) {                                                             \
-      std::cerr << "检查未通过: " #condition " (" << __FILE__ << ":" << __LINE__    \
+      std::cerr << "check failed: " #condition " (" << __FILE__ << ":" << __LINE__  \
                 << ")\n";                                                           \
       ++g_failures;                                                                 \
     }                                                                               \
@@ -111,7 +111,7 @@ void VerifyPngLossless(const videobox::video::YuvFrame& frame, const std::string
   const auto status =
       videobox::EncodeYuvFrameToImage(frame, videobox::ImageFormat::kPng, 90, png, mime);
   if (!status) {
-    std::cerr << "失败: " << label << " PNG 编码返回错误: " << status.message() << "\n";
+    std::cerr << "FAIL: " << label << " PNG encoding returned error: " << status.message() << "\n";
     ++g_failures;
     return;
   }
@@ -121,14 +121,14 @@ void VerifyPngLossless(const videobox::video::YuvFrame& frame, const std::string
   const std::uint8_t signature[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
   for (std::size_t i = 0; i < 8; ++i) {
     if (png.size() <= i || png[i] != signature[i]) {
-      std::cerr << "失败: " << label << " PNG 签名不正确\n";
+      std::cerr << "FAIL: " << label << " invalid PNG signature\n";
       ++g_failures;
       return;
     }
   }
   if (png.size() < 24 || png[12] != 'I' || png[13] != 'H' || png[14] != 'D' ||
       png[15] != 'R') {
-    std::cerr << "失败: " << label << " 缺少 IHDR 块\n";
+    std::cerr << "FAIL: " << label << " missing IHDR chunk\n";
     ++g_failures;
     return;
   }
@@ -141,7 +141,7 @@ void VerifyPngLossless(const videobox::video::YuvFrame& frame, const std::string
   stbi_uc* decoded = stbi_load_from_memory(png.data(), static_cast<int>(png.size()),
                                            &decoded_width, &decoded_height, &components, 3);
   if (decoded == nullptr) {
-    std::cerr << "失败: " << label << " PNG 解码失败: " << stbi_failure_reason() << "\n";
+    std::cerr << "FAIL: " << label << " PNG decode failed: " << stbi_failure_reason() << "\n";
     ++g_failures;
     return;
   }
@@ -156,10 +156,10 @@ void VerifyPngLossless(const videobox::video::YuvFrame& frame, const std::string
       const Rgb expected = ExpectedColor(frame, x, y);
       if (decoded[offset] != expected.r || decoded[offset + 1] != expected.g ||
           decoded[offset + 2] != expected.b) {
-        std::cerr << "失败: " << label << " 像素 (" << x << "," << y << ") 实际 ("
+        std::cerr << "FAIL: " << label << " pixel (" << x << "," << y << ") actual ("
                   << static_cast<int>(decoded[offset]) << ","
                   << static_cast<int>(decoded[offset + 1]) << ","
-                  << static_cast<int>(decoded[offset + 2]) << ") 期望 (" << expected.r << ","
+                  << static_cast<int>(decoded[offset + 2]) << ") expected (" << expected.r << ","
                   << expected.g << "," << expected.b << ")\n";
         ++mismatches;
         ++g_failures;
@@ -176,7 +176,7 @@ void VerifyJpeg(const videobox::video::YuvFrame& frame) {
   const auto status =
       videobox::EncodeYuvFrameToImage(frame, videobox::ImageFormat::kJpeg, 85, jpeg, mime);
   if (!status) {
-    std::cerr << "失败: JPEG 编码返回错误: " << status.message() << "\n";
+    std::cerr << "FAIL: JPEG encoding returned error: " << status.message() << "\n";
     ++g_failures;
     return;
   }
@@ -190,7 +190,7 @@ void VerifyJpeg(const videobox::video::YuvFrame& frame) {
   stbi_uc* decoded = stbi_load_from_memory(jpeg.data(), static_cast<int>(jpeg.size()),
                                            &decoded_width, &decoded_height, &components, 3);
   if (decoded == nullptr) {
-    std::cerr << "失败: JPEG 解码失败: " << stbi_failure_reason() << "\n";
+    std::cerr << "FAIL: JPEG decode failed: " << stbi_failure_reason() << "\n";
     ++g_failures;
     return;
   }
@@ -238,26 +238,26 @@ void VerifyInvalidArguments() {
 
 int main() {
   // 未指定矩阵且高度 < 720：BT.601 有限范围。
-  VerifyPngLossless(MakeGradientFrame(64, 48, -1, false), "64x48 BT.601 有限范围");
+  VerifyPngLossless(MakeGradientFrame(64, 48, -1, false), "64x48 BT.601 limited range");
   // 奇数宽高：校验色度平面 (width+1)/2 与 (height+1)/2 的处理。
-  VerifyPngLossless(MakeGradientFrame(33, 49, 6, false), "33x49 BT.601 有限范围");
+  VerifyPngLossless(MakeGradientFrame(33, 49, 6, false), "33x49 BT.601 limited range");
   // matrix_coefficients == 1：BT.709 有限范围。
-  VerifyPngLossless(MakeGradientFrame(64, 48, 1, false), "64x48 BT.709 有限范围");
+  VerifyPngLossless(MakeGradientFrame(64, 48, 1, false), "64x48 BT.709 limited range");
   // 全范围 BT.709。
-  VerifyPngLossless(MakeGradientFrame(64, 48, 1, true), "64x48 BT.709 全范围");
+  VerifyPngLossless(MakeGradientFrame(64, 48, 1, true), "64x48 BT.709 full range");
   // 未指定矩阵且高度 >= 720：按 BT.709 处理。
-  VerifyPngLossless(MakeGradientFrame(16, 720, -1, false), "16x720 BT.709 有限范围");
+  VerifyPngLossless(MakeGradientFrame(16, 720, -1, false), "16x720 BT.709 limited range");
   // 其他矩阵取值：一律按 BT.709 处理，不受高度影响。
-  VerifyPngLossless(MakeGradientFrame(64, 48, 0, false), "64x48 其他矩阵 BT.709 有限范围");
+  VerifyPngLossless(MakeGradientFrame(64, 48, 0, false), "64x48 other matrix BT.709 limited range");
 
   VerifyJpeg(MakeGradientFrame(64, 48, -1, false));
 
   VerifyInvalidArguments();
 
   if (g_failures != 0) {
-    std::cerr << "image_encode_test 失败，共 " << g_failures << " 处\n";
+    std::cerr << "image_encode_test failed, " << g_failures << " failure(s)\n";
     return 1;
   }
-  std::cout << "image_encode_test 通过\n";
+  std::cout << "image_encode_test passed\n";
   return 0;
 }

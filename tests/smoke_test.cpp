@@ -868,6 +868,218 @@ int main() {
     }
   }
 
+  // Faststart 回归用例 6：moov 后置（非 faststart）+ 尾部非法盒头
+  const std::string fs_tail_junk("\x00\x00\x00\x04junk", 8);
+  const std::filesystem::path fs_tail_in_path = "/tmp/vb09_fs_tail_junk_in.mp4";
+  const std::filesystem::path fs_tail_out_path = "/tmp/vb09_fs_tail_junk_out.mp4";
+  std::filesystem::remove(fs_tail_in_path);
+  std::filesystem::remove(fs_tail_out_path);
+  if (!WriteBytes(fs_tail_in_path, BuildFaststartMp4(old_chunk_offset) + fs_tail_junk)) {
+    std::cerr << "无法写入尾部非法盒头 faststart 输入样例\n";
+    return 1;
+  }
+  {
+    const auto status = videobox::ApplyFaststart(fs_tail_in_path, fs_tail_out_path);
+    if (!status.ok() || !std::filesystem::exists(fs_tail_out_path)) {
+      std::cerr << "尾部非法盒头 faststart 重排失败: " << status.message() << "\n";
+      return 1;
+    }
+    const std::string tail_in_bytes = ReadFileBytes(fs_tail_in_path);
+    const std::string tail_out_bytes = ReadFileBytes(fs_tail_out_path);
+    if (tail_out_bytes.size() != tail_in_bytes.size() ||
+        tail_out_bytes.compare(tail_out_bytes.size() - fs_tail_junk.size(), fs_tail_junk.size(),
+                               fs_tail_junk) != 0) {
+      std::cerr << "尾部非法盒头 faststart 输出大小或尾部垃圾异常\n";
+      return 1;
+    }
+    videobox::Parser parser(fs_tail_out_path.string());
+    if (!parser.open().ok()) {
+      std::cerr << "尾部非法盒头 faststart 输出打开失败\n";
+      return 1;
+    }
+    std::vector<videobox::BoxHeader> boxes;
+    if (!parser.parse_box_headers(boxes).ok() || boxes.size() != 3 ||
+        boxes[0].type != "ftyp" || boxes[1].type != "moov" || boxes[2].type != "mdat") {
+      std::cerr << "尾部非法盒头 faststart 输出顶层盒子顺序异常\n";
+      return 1;
+    }
+    if (!(boxes[1].offset < boxes[2].offset)) {
+      std::cerr << "尾部非法盒头 faststart 输出 moov 未前移\n";
+      return 1;
+    }
+    const std::uint64_t moov_size = boxes[1].data_start + boxes[1].data_size - boxes[1].offset;
+    if (boxes[2].offset != boxes[1].data_start + boxes[1].data_size) {
+      std::cerr << "尾部非法盒头 faststart 输出 mdat 偏移异常\n";
+      return 1;
+    }
+    std::optional<videobox::BoxHeader> trak;
+    std::optional<videobox::BoxHeader> mdia;
+    std::optional<videobox::BoxHeader> minf;
+    std::optional<videobox::BoxHeader> stbl;
+    std::optional<videobox::BoxHeader> stco;
+    if (!parser.find_child(boxes[1], "trak", trak).ok() || !trak.has_value() ||
+        !parser.find_child(*trak, "mdia", mdia).ok() || !mdia.has_value() ||
+        !parser.find_child(*mdia, "minf", minf).ok() || !minf.has_value() ||
+        !parser.find_child(*minf, "stbl", stbl).ok() || !stbl.has_value() ||
+        !parser.find_child(*stbl, "stco", stco).ok() || !stco.has_value()) {
+      std::cerr << "尾部非法盒头 faststart 输出缺少 stco 路径\n";
+      return 1;
+    }
+    std::vector<std::uint32_t> offsets;
+    if (!parser.parse_stco(*stco, offsets).ok() || offsets.size() != 1 ||
+        offsets[0] != old_chunk_offset + moov_size) {
+      std::cerr << "尾部非法盒头 faststart stco 偏移重写异常\n";
+      return 1;
+    }
+  }
+
+  // Faststart 回归用例 7：已 faststart + 尾部非法盒头 -> 逐字节一致
+  const std::filesystem::path fs_ready_junk_in_path = "/tmp/vb09_fs_ready_junk_in.mp4";
+  const std::filesystem::path fs_ready_junk_out_path = "/tmp/vb09_fs_ready_junk_out.mp4";
+  std::filesystem::remove(fs_ready_junk_in_path);
+  std::filesystem::remove(fs_ready_junk_out_path);
+  const std::string ready_junk_mp4 =
+      MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) + MakeBox("moov", "") +
+      MakeBox("mdat", "0123456789abcdef") + fs_tail_junk;
+  if (!WriteBytes(fs_ready_junk_in_path, ready_junk_mp4)) {
+    std::cerr << "无法写入已 faststart 尾部非法盒头样例\n";
+    return 1;
+  }
+  {
+    const auto status = videobox::ApplyFaststart(fs_ready_junk_in_path, fs_ready_junk_out_path);
+    if (!status.ok() || !std::filesystem::exists(fs_ready_junk_out_path) ||
+        ReadFileBytes(fs_ready_junk_out_path) != ready_junk_mp4) {
+      std::cerr << "已 faststart 尾部非法盒头未逐字节一致\n";
+      return 1;
+    }
+  }
+
+  // Faststart 回归用例 8：已 faststart + 尾部 <8 字节残余 -> 逐字节一致
+  const std::filesystem::path fs_ready_residual_in_path = "/tmp/vb09_fs_ready_residual_in.mp4";
+  const std::filesystem::path fs_ready_residual_out_path = "/tmp/vb09_fs_ready_residual_out.mp4";
+  std::filesystem::remove(fs_ready_residual_in_path);
+  std::filesystem::remove(fs_ready_residual_out_path);
+  const std::string ready_residual_mp4 =
+      MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) + MakeBox("moov", "") +
+      MakeBox("mdat", "0123456789abcdef") + "xyz";
+  if (!WriteBytes(fs_ready_residual_in_path, ready_residual_mp4)) {
+    std::cerr << "无法写入已 faststart 尾部残余样例\n";
+    return 1;
+  }
+  {
+    const auto status =
+        videobox::ApplyFaststart(fs_ready_residual_in_path, fs_ready_residual_out_path);
+    if (!status.ok() || !std::filesystem::exists(fs_ready_residual_out_path) ||
+        ReadFileBytes(fs_ready_residual_out_path) != ready_residual_mp4) {
+      std::cerr << "已 faststart 尾部残余未逐字节一致\n";
+      return 1;
+    }
+  }
+
+  // Faststart 回归用例 9：空文件 -> kParseError
+  const std::filesystem::path fs_empty_in_path = "/tmp/vb09_fs_empty_in.mp4";
+  const std::filesystem::path fs_empty_out_path = "/tmp/vb09_fs_empty_out.mp4";
+  std::filesystem::remove(fs_empty_in_path);
+  std::filesystem::remove(fs_empty_out_path);
+  if (!WriteBytes(fs_empty_in_path, "")) {
+    std::cerr << "无法写入空文件样例\n";
+    return 1;
+  }
+  {
+    const auto status = videobox::ApplyFaststart(fs_empty_in_path, fs_empty_out_path);
+    if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
+        status.message() != "无法解析 MP4 顶层盒子结构" ||
+        std::filesystem::exists(fs_empty_out_path)) {
+      std::cerr << "空文件 faststart 未返回预期错误\n";
+      return 1;
+    }
+  }
+
+  // Faststart 回归用例 10：首个盒即非法 -> kParseError
+  const std::filesystem::path fs_bad_first_in_path = "/tmp/vb09_fs_bad_first_in.mp4";
+  const std::filesystem::path fs_bad_first_out_path = "/tmp/vb09_fs_bad_first_out.mp4";
+  std::filesystem::remove(fs_bad_first_in_path);
+  std::filesystem::remove(fs_bad_first_out_path);
+  if (!WriteBytes(fs_bad_first_in_path, std::string("\x00\x00\x00\x04" "ftyp", 8))) {
+    std::cerr << "无法写入首盒非法 faststart 样例\n";
+    return 1;
+  }
+  {
+    const auto status = videobox::ApplyFaststart(fs_bad_first_in_path, fs_bad_first_out_path);
+    if (status.ok() || status.code() != videobox::ErrorCode::kParseError ||
+        status.message() != "无法解析 MP4 顶层盒子结构" ||
+        std::filesystem::exists(fs_bad_first_out_path)) {
+      std::cerr << "首盒非法 faststart 未返回预期错误\n";
+      return 1;
+    }
+  }
+
+  // Faststart 回归用例 11：缺少 moov/mdat 原消息不变
+  const std::filesystem::path fs_missing_moov_in_path = "/tmp/vb09_fs_missing_moov_in.mp4";
+  const std::filesystem::path fs_missing_moov_out_path = "/tmp/vb09_fs_missing_moov_out.mp4";
+  std::filesystem::remove(fs_missing_moov_in_path);
+  std::filesystem::remove(fs_missing_moov_out_path);
+  const std::string missing_moov_mp4 =
+      MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) +
+      MakeBox("mdat", "0123456789abcdef") + fs_tail_junk;
+  if (!WriteBytes(fs_missing_moov_in_path, missing_moov_mp4)) {
+    std::cerr << "无法写入缺少 moov 样例\n";
+    return 1;
+  }
+  {
+    const auto status = videobox::ApplyFaststart(fs_missing_moov_in_path, fs_missing_moov_out_path);
+    if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
+        status.message() != "不是受支持的 MP4/MOV 文件（缺少 moov 或 mdat）" ||
+        std::filesystem::exists(fs_missing_moov_out_path)) {
+      std::cerr << "缺少 moov 的 faststart 未返回预期错误\n";
+      return 1;
+    }
+  }
+
+  // Faststart 回归用例 12：垃圾位于 mdat 与 moov 之间 -> 扫描停止按缺少 moov 处理
+  const std::filesystem::path fs_junk_between_in_path = "/tmp/vb09_fs_junk_between_in.mp4";
+  const std::filesystem::path fs_junk_between_out_path = "/tmp/vb09_fs_junk_between_out.mp4";
+  std::filesystem::remove(fs_junk_between_in_path);
+  std::filesystem::remove(fs_junk_between_out_path);
+  const std::string junk_between_mp4 =
+      MakeBox("ftyp", std::string("isom") + std::string(4, '\0')) +
+      MakeBox("mdat", "0123456789abcdef") + fs_tail_junk + MakeBox("moov", "");
+  if (!WriteBytes(fs_junk_between_in_path, junk_between_mp4)) {
+    std::cerr << "无法写入 mdat 与 moov 之间垃圾样例\n";
+    return 1;
+  }
+  {
+    const auto status =
+        videobox::ApplyFaststart(fs_junk_between_in_path, fs_junk_between_out_path);
+    if (status.ok() || status.code() != videobox::ErrorCode::kUnsupportedFormat ||
+        status.message() != "不是受支持的 MP4/MOV 文件（缺少 moov 或 mdat）" ||
+        std::filesystem::exists(fs_junk_between_out_path)) {
+      std::cerr << "mdat 与 moov 之间垃圾的 faststart 未返回预期错误\n";
+      return 1;
+    }
+  }
+
+  // Faststart 回归用例 13：严格 API parse_top_level_boxes 未放宽
+  const std::filesystem::path fs_strict_tail_path = "/tmp/vb09_fs_strict_tail.mp4";
+  std::filesystem::remove(fs_strict_tail_path);
+  if (!WriteBytes(fs_strict_tail_path, BuildFaststartMp4(old_chunk_offset) + fs_tail_junk)) {
+    std::cerr << "无法写入尾部非法盒头严格 API 样例\n";
+    return 1;
+  }
+  {
+    videobox::Parser parser(fs_strict_tail_path.string());
+    if (!parser.open().ok()) {
+      std::cerr << "尾部非法盒头严格 API 样例打开失败\n";
+      return 1;
+    }
+    std::vector<videobox::BoxHeader> boxes;
+    const auto status = parser.parse_top_level_boxes(boxes);
+    if (status.ok() || status.code() != videobox::ErrorCode::kParseError) {
+      std::cerr << "parse_top_level_boxes 尾部非法盒头语义被放宽\n";
+      return 1;
+    }
+  }
+
   std::cout << "videobox " << videobox::kVersion << " smoke test passed\n";
   return 0;
 }

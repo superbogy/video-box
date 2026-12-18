@@ -166,7 +166,9 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
   }
 
   std::vector<BoxHeader> boxes;
-  if (!parser.parse_top_level_boxes(boxes).ok()) {
+  // 宽松扫描容忍尾部非盒子数据，与 probe/cover 保持一致；空结果视为首个盒头不可用
+  const Status boxes_status = parser.parse_box_headers(boxes);
+  if (!boxes_status.ok() || boxes.empty()) {
     return Status::Error(ErrorCode::kParseError, "无法解析 MP4 顶层盒子结构");
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "@superbogy/video-box",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "MP4/MOV container toolkit: probe metadata and tags, detect and apply faststart, and extract embedded covers. Ships a Node.js N-API native addon (C++ core) and a pure TypeScript browser build.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

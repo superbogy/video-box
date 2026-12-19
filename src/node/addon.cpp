@@ -361,11 +361,168 @@ napi_value FaststartFile(napi_env env, napi_callback_info info) {
   return undefined;
 }
 
+bool IsContainerBox(const std::string& type) {
+  static const char* const kContainers[] = {
+      "moov", "trak", "mdia", "minf", "stbl", "edts", "dinf", "mvex", "moof",
+      "traf", "mfra", "udta", "ilst", "sinf", "schi", "tref", "ipro", "iprp",
+      "ipco",
+  };
+  for (const char* container : kContainers) {
+    if (type == container) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Parses direct children of a container; malformed nested boxes are skipped.
+void ParseBoxChildren(videobox::Parser& parser, const videobox::BoxHeader& box,
+                      std::vector<videobox::BoxHeader>& children) {
+  children.clear();
+  const std::uint64_t end = box.data_start + box.data_size;
+  if (box.type == "meta") {
+    if (box.data_size < 8) {
+      return;
+    }
+    if (box.data_size >= 12) {
+      std::vector<videobox::BoxHeader> parsed;
+      const videobox::Status status =
+          parser.parse_box_headers(box.data_start + 4, end, parsed);
+      if (status.ok() && !parsed.empty()) {
+        children = std::move(parsed);
+        return;
+      }
+    }
+    std::vector<videobox::BoxHeader> parsed;
+    const videobox::Status status = parser.parse_box_headers(box.data_start, end, parsed);
+    if (status.ok()) {
+      children = std::move(parsed);
+    }
+    return;
+  }
+  if (box.type == "stsd") {
+    if (box.data_size < 8) {
+      return;
+    }
+    std::vector<videobox::BoxHeader> parsed;
+    const videobox::Status status =
+        parser.parse_box_headers(box.data_start + 8, end, parsed);
+    if (status.ok()) {
+      children = std::move(parsed);
+    }
+    return;
+  }
+  if (!IsContainerBox(box.type) || box.data_size < 8) {
+    return;
+  }
+  std::vector<videobox::BoxHeader> parsed;
+  const videobox::Status status = parser.parse_box_headers(box.data_start, end, parsed);
+  if (status.ok()) {
+    children = std::move(parsed);
+  }
+}
+
+void AddChildBox(napi_env env, napi_value object, const std::string& type, napi_value value) {
+  bool has_property = false;
+  napi_has_named_property(env, object, type.c_str(), &has_property);
+  if (!has_property) {
+    SetProperty(env, object, type.c_str(), value);
+    return;
+  }
+  napi_value existing = nullptr;
+  napi_get_named_property(env, object, type.c_str(), &existing);
+  bool is_array = false;
+  napi_is_array(env, existing, &is_array);
+  if (!is_array) {
+    napi_value array = nullptr;
+    napi_create_array_with_length(env, 2, &array);
+    napi_set_element(env, array, 0, existing);
+    napi_set_element(env, array, 1, value);
+    SetProperty(env, object, type.c_str(), array);
+    return;
+  }
+  std::uint32_t length = 0;
+  napi_get_array_length(env, existing, &length);
+  napi_set_element(env, existing, length, value);
+}
+
+std::string Latin1ToUtf8(const std::string& text) {
+  std::string result;
+  result.reserve(text.size());
+  for (const char raw : text) {
+    const auto byte = static_cast<unsigned char>(raw);
+    if (byte < 0x80) {
+      result.push_back(static_cast<char>(byte));
+    } else {
+      result.push_back(static_cast<char>(0xC0 | (byte >> 6)));
+      result.push_back(static_cast<char>(0x80 | (byte & 0x3F)));
+    }
+  }
+  return result;
+}
+
+napi_value BoxNodeToJs(napi_env env, videobox::Parser& parser,
+                       const videobox::BoxHeader& header) {
+  napi_value object = nullptr;
+  napi_create_object(env, &object);
+  SetStringProperty(env, object, "type", Latin1ToUtf8(header.type));
+  SetNumberProperty(env, object, "start", static_cast<double>(header.offset));
+  SetNumberProperty(env, object, "dataStart", static_cast<double>(header.data_start));
+  SetNumberProperty(env, object, "size",
+                    static_cast<double>(header.header_size + header.data_size));
+  SetNumberProperty(env, object, "dataSize", static_cast<double>(header.data_size));
+  SetNumberProperty(env, object, "headerSize", static_cast<double>(header.header_size));
+
+  std::vector<videobox::BoxHeader> children;
+  ParseBoxChildren(parser, header, children);
+  for (const auto& child : children) {
+    AddChildBox(env, object, Latin1ToUtf8(child.type), BoxNodeToJs(env, parser, child));
+  }
+  return object;
+}
+
+napi_value Boxes(napi_env env, napi_callback_info info) {
+  std::size_t argc = 1;
+  napi_value args[1];
+  if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok) {
+    return nullptr;
+  }
+  if (argc < 1) {
+    napi_throw_type_error(env, "invalid_argument", "input is required");
+    return nullptr;
+  }
+  InputView input;
+  if (!ReadInput(env, args[0], input)) {
+    return nullptr;
+  }
+
+  auto parser = CreateParser(input);
+  videobox::Status status = parser->open();
+  if (!status.ok()) {
+    ThrowStatus(env, status);
+    return nullptr;
+  }
+  std::vector<videobox::BoxHeader> top_level;
+  status = parser->parse_box_headers(top_level);
+  if (!status.ok()) {
+    ThrowStatus(env, status);
+    return nullptr;
+  }
+
+  napi_value result = nullptr;
+  napi_create_object(env, &result);
+  for (const auto& box : top_level) {
+    AddChildBox(env, result, Latin1ToUtf8(box.type), BoxNodeToJs(env, *parser, box));
+  }
+  return result;
+}
+
 }  // namespace
 
 NAPI_MODULE_INIT() {
   napi_property_descriptor properties[] = {
       {"probe", nullptr, Probe, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"boxes", nullptr, Boxes, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"cover", nullptr, Cover, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"isFaststart", nullptr, IsFaststart, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"faststartBuffer", nullptr, FaststartBuffer, nullptr, nullptr, nullptr, napi_default,

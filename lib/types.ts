@@ -60,6 +60,27 @@ export interface FaststartFileOptions {
   overwrite?: boolean;
 }
 
+/** A single MP4/MOV box in the nested box tree returned by `boxes()`. */
+export interface BoxNode {
+  /** FourCC box type, e.g. "ftyp", "moov", "mvhd". */
+  type: string;
+  /** Box start offset in bytes (includes the header). */
+  start: number;
+  /** Payload start offset in bytes. */
+  dataStart: number;
+  /** Total box size in bytes (header + payload). */
+  size: number;
+  /** Payload size in bytes. */
+  dataSize: number;
+  /** Box header size in bytes (8 or 16). */
+  headerSize: number;
+  /** Nested child boxes keyed by type; repeated types are arrays. */
+  [childType: string]: BoxNode | BoxNode[] | string | number;
+}
+
+/** Nested top-level box tree; repeated top-level types are arrays. */
+export type BoxTree = Record<string, BoxNode | BoxNode[]>;
+
 /** Binary inputs accepted by both entries. */
 export type DataInput = Uint8Array | ArrayBuffer | Blob;
 /** Inputs accepted by the browser entry. */

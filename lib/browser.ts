@@ -1,10 +1,10 @@
 // Browser entry: pure TypeScript implementation, no Node.js built-ins.
 
-import { coverFromParser, isFaststartFromParser, probeFromParser } from "./browser-probe";
+import { boxesFromParser, coverFromParser, isFaststartFromParser, probeFromParser } from "./browser-probe";
 import { VideoBoxError } from "./errors";
 import { faststart as runFaststart } from "./faststart";
 import { NodeParser } from "./node-parser";
-import type { BrowserInput, CoverInfo, MediaInfo } from "./types";
+import type { BoxTree, BrowserInput, CoverInfo, MediaInfo } from "./types";
 import { WebParser } from "./web-parser";
 
 const createParser = (input: BrowserInput): WebParser => {
@@ -51,6 +51,16 @@ const withParser = async <T>(input: BrowserInput, fn: (parser: NodeParser) => Pr
  */
 export const probe = (input: BrowserInput): Promise<MediaInfo> =>
   withParser(input, (parser) => probeFromParser(parser));
+
+/**
+ * Returns the nested MP4/MOV box tree with offsets and sizes.
+ *
+ * @param input Uint8Array, ArrayBuffer or Blob
+ * @returns Nested box tree keyed by box type; repeated types are arrays
+ * @throws VideoBoxError when the input is invalid or malformed
+ */
+export const boxes = (input: BrowserInput): Promise<BoxTree> =>
+  withParser(input, (parser) => boxesFromParser(parser));
 
 /**
  * Checks whether a file has the faststart layout (moov before mdat).
@@ -121,6 +131,8 @@ export { VideoBoxError } from "./errors";
 export type { VideoBoxErrorCode } from "./errors";
 export type {
   AudioStreamInfo,
+  BoxNode,
+  BoxTree,
   BrowserInput,
   CoverInfo,
   MediaInfo,

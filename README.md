@@ -60,12 +60,28 @@ if (image) {
 | Function | Inputs | Returns | Notes |
 | --- | --- | --- | --- |
 | `probe(input)` | Node: path / `Uint8Array` / `ArrayBuffer` / `Blob`; browser: `Uint8Array` / `ArrayBuffer` / `Blob` | `Promise<MediaInfo>` | Container, size, duration, bitrate, `moovBeforeMdat`, streams, tags |
+| `boxes(input)` | same as `probe` | `Promise<BoxTree>` | Nested box tree keyed by box type; repeated boxes become arrays |
 | `isFaststart(input)` | same as `probe` | `Promise<boolean>` | True when `moov` precedes `mdat` |
 | `cover(input)` | same as `probe` | `Promise<CoverInfo \| null>` | Returns `null` when no embedded cover exists |
 | `faststart(input)` | binary data only | `Promise<Buffer>` (Node) / `Promise<Uint8Array \| Blob>` (browser) | Returns rewritten bytes; copies unchanged if already faststart |
 | `faststartFile(inputPath, outputPath, options?)` | Node only | `Promise<void>` | Writes a faststart copy; `options.overwrite` defaults to `false` |
 
 All functions reject with `VideoBoxError` whose `code` is one of `INVALID_ARGUMENT`, `IO_ERROR`, `UNSUPPORTED_FORMAT`, `PARSE_ERROR`, `NOT_IMPLEMENTED`.
+
+`boxes()` returns each box as `{ type, start, dataStart, size, dataSize, headerSize, ...children }`. Child boxes are keyed by their FourCC type; when the same type appears multiple times (e.g. multiple `trak` boxes), the value is an array. Container boxes (`moov`, `trak`, `mdia`, `minf`, `stbl`, `edts`, `udta`, `meta`, `stsd`, etc.) are expanded recursively:
+
+```js
+const tree = await boxes("input.mp4");
+// {
+//   ftyp: { type: "ftyp", start: 0, dataStart: 8, size: 24, dataSize: 16, headerSize: 8 },
+//   moov: {
+//     type: "moov", start: 24, dataStart: 32, size: 840, dataSize: 832, headerSize: 8,
+//     mvhd: { ... },
+//     trak: [{ type: "trak", ..., tkhd: { ... }, mdia: { ... } }, { ... }]
+//   },
+//   mdat: { ... }
+// }
+```
 
 ## C++ CLI
 
@@ -122,7 +138,7 @@ ffmpeg -v error -i output.mp4 -map 0:v -f md5 -
 ├── package.json                # npm package with node/browser conditional exports
 ├── tsconfig.json
 ├── lib/                        # TypeScript sources
-│   ├── node.ts                 # Node entry (N-API addon wrapper)
+│   ├── index.ts                # Node entry (N-API addon wrapper)
 │   ├── browser.ts              # Browser entry (pure TS)
 │   ├── browser-probe.ts        # Browser probe/cover/faststart detection
 │   ├── errors.ts               # VideoBoxError

@@ -21,6 +21,17 @@ test("browser probe matches the Node native result", async () => {
   assert.deepStrictEqual(await browserApi.probe(new Blob([buffer])), expected);
 });
 
+test("browser boxes matches the Node native box tree", async () => {
+  const buffer = buildMp4({ faststart: true });
+  const expected = await nodeApi.boxes(buffer);
+
+  assert.deepStrictEqual(await browserApi.boxes(buffer), expected);
+  assert.deepStrictEqual(await browserApi.boxes(new Uint8Array(buffer)), expected);
+  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+  assert.deepStrictEqual(await browserApi.boxes(arrayBuffer), expected);
+  assert.deepStrictEqual(await browserApi.boxes(new Blob([buffer])), expected);
+});
+
 test("browser probe detects faststart, MOV brand, and trailing junk", async () => {
   const faststart = buildMp4({ faststart: true });
   const faststartInfo = await browserApi.probe(faststart);

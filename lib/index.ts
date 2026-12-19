@@ -4,6 +4,7 @@ import { Buffer } from "node:buffer";
 
 import { normalizeErrorCode, VideoBoxError } from "./errors";
 import type {
+  BoxTree,
   CoverInfo,
   DataInput,
   FaststartFileOptions,
@@ -13,6 +14,7 @@ import type {
 
 interface NativeAddon {
   probe(input: string | Buffer): MediaInfo;
+  boxes(input: string | Buffer): BoxTree;
   cover(input: string | Buffer): CoverInfo | null;
   isFaststart(input: string | Buffer): boolean;
   faststartBuffer(input: Buffer): Buffer;
@@ -80,6 +82,18 @@ export async function probe(input: NodeInput): Promise<MediaInfo> {
 }
 
 /**
+ * Returns the nested MP4/MOV box tree with offsets and sizes.
+ *
+ * @param input File path, Uint8Array/Buffer, ArrayBuffer or Blob
+ * @returns Nested box tree keyed by box type; repeated types are arrays
+ * @throws VideoBoxError when the input is invalid or malformed
+ */
+export async function boxes(input: NodeInput): Promise<BoxTree> {
+  const target = await toNativeInput(input);
+  return invoke(() => native.boxes(target));
+}
+
+/**
  * Checks whether a file has the faststart layout (moov before mdat).
  *
  * @param input File path, Uint8Array/Buffer, ArrayBuffer or Blob
@@ -139,6 +153,8 @@ export { VideoBoxError } from "./errors";
 export type { VideoBoxErrorCode } from "./errors";
 export type {
   AudioStreamInfo,
+  BoxNode,
+  BoxTree,
   CoverInfo,
   DataInput,
   FaststartFileOptions,

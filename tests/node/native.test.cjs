@@ -62,6 +62,37 @@ test("probe reads container metadata from Buffer, Uint8Array, ArrayBuffer, Blob 
   }
 });
 
+test.only("boxes returns a nested box tree with offsets and repeated boxes as arrays", async () => {
+  const buffer = buildMp4({ faststart: true });
+  // const bf = './files/test1.mp4'
+  const tree = await api.boxes(buffer);
+  console.log('tree', tree);
+
+  assert.deepStrictEqual(tree.ftyp, {
+    type: "ftyp",
+    start: 0,
+    dataStart: 8,
+    size: 24,
+    dataSize: 16,
+    headerSize: 8,
+  });
+  assert.ok(Array.isArray(tree.moov.trak));
+  assert.equal(tree.moov.trak.length, 2);
+  assert.equal(tree.moov.mvhd.type, "mvhd");
+  assert.equal(tree.moov.trak[0].tkhd.type, "tkhd");
+  assert.equal(tree.moov.trak[0].mdia.minf.stbl.stsd.avc1.type, "avc1");
+  assert.equal(tree.moov.udta.meta.ilst["\u00a9nam"].type, "\u00a9nam");
+
+  const dir = makeTempDir();
+  try {
+    const filePath = path.join(dir, "boxes.mp4");
+    fs.writeFileSync(filePath, buffer);
+    assert.deepStrictEqual(await api.boxes(filePath), tree);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("probe detects faststart, MOV brand, and tolerates trailing junk", async () => {
   const faststart = buildMp4({ faststart: true });
   const faststartInfo = await api.probe(faststart);

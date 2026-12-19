@@ -1,8 +1,11 @@
+import { CONTAINER_BOXES } from "./constants";
 import { VideoBoxError } from "./errors";
 import { NodeParser } from "./node-parser";
 import {
   AudioStreamInfo,
   BoxHeader,
+  BoxNode,
+  BoxTree,
   CoverInfo,
   IlstItemInfo,
   MediaInfo,
@@ -243,6 +246,100 @@ export const probeFromParser = async (parser: NodeParser): Promise<MediaInfo> =>
     audioStreams,
     tags,
   };
+};
+
+const parseBoxChildren = async (
+  parser: NodeParser,
+  box: BoxHeader,
+): Promise<BoxHeader[]> => {
+  const end = box.dataStart + box.dataSize;
+  if (box.type === "meta") {
+    if (box.dataSize >= 8) {
+      try {
+        const children = await parser.parseBoxHeaders(box.dataStart + 4, end);
+        if (children.length > 0) {
+          return children;
+        }
+      } catch {
+        // Fall through to QuickTime-style meta without version/flags.
+      }
+      try {
+        return await parser.parseBoxHeaders(box.dataStart, end);
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }
+  if (box.type === "stsd") {
+    if (box.dataSize < 8) {
+      return [];
+    }
+    try {
+      return await parser.parseBoxHeaders(box.dataStart + 8, end);
+    } catch {
+      return [];
+    }
+  }
+  if (!CONTAINER_BOXES.has(box.type) || box.dataSize < 8) {
+    return [];
+  }
+  try {
+    return await parser.parseBoxHeaders(box.dataStart, end);
+  } catch {
+    return [];
+  }
+};
+
+const addBoxNode = (target: Record<string, unknown>, type: string, node: BoxNode): void => {
+  const existing = target[type];
+  if (existing === undefined) {
+    target[type] = node;
+  } else if (Array.isArray(existing)) {
+    existing.push(node);
+  } else {
+    target[type] = [existing, node];
+  }
+};
+
+const buildBoxNode = async (
+  parser: NodeParser,
+  header: BoxHeader,
+): Promise<BoxNode> => {
+  const node: BoxNode = {
+    type: header.type,
+    start: header.start,
+    dataStart: header.dataStart,
+    size: header.headerSize + header.dataSize,
+    dataSize: header.dataSize,
+    headerSize: header.headerSize,
+  };
+  const children = await parseBoxChildren(parser, header);
+  for (const child of children) {
+    addBoxNode(
+      node as unknown as Record<string, unknown>,
+      child.type,
+      await buildBoxNode(parser, child),
+    );
+  }
+  return node;
+};
+
+/**
+ * Builds the nested MP4/MOV box tree from a parser instance.
+ * Mirrors the native `boxes` implementation in the C++ addon.
+ */
+export const boxesFromParser = async (parser: NodeParser): Promise<BoxTree> => {
+  const topLevel = await parser.getBoxHeaders();
+  const tree: BoxTree = {};
+  for (const header of topLevel) {
+    addBoxNode(
+      tree as Record<string, unknown>,
+      header.type,
+      await buildBoxNode(parser, header),
+    );
+  }
+  return tree;
 };
 
 /** Reads only the top-level box order to answer the faststart check. */

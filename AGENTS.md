@@ -44,8 +44,8 @@ npm run test:js                # 仅 Node 原生扩展与浏览器 TS 测试
 | `include/videobox/video/frame.h` | 仅保留 `YuvFrame` 数据结构（8bit 4:2:0 平面与色彩矩阵字段），无解码器 |
 | `src/cli/main.cpp` | 子命令解析与输出；业务错误统一走 `Status` |
 | `src/node/addon.cpp` | N-API 绑定：`probe` / `cover` / `isFaststart` / `faststartBuffer` / `faststartFile`，输入支持文件路径字符串或 `Buffer` |
-| `lib/node.ts` | Node 入口：加载 `dist/videobox.node`，把路径/`Uint8Array`/`ArrayBuffer`/`Blob` 归一化并返回 Promise |
-| `lib/browser.ts`、`lib/browser-probe.ts` | 浏览器入口与纯 TS 的 probe/cover/isFaststart 实现，行为需与 C++ 核心保持一致 |
+| `lib/index.ts` | Node 入口：加载 `dist/videobox.node`，把路径/`Uint8Array`/`ArrayBuffer`/`Blob` 归一化并返回 Promise |
+| `lib/browser.ts`、`lib/browser-probe.ts` | 浏览器入口与纯 TS 的 probe/boxes/cover/isFaststart 实现，行为需与 C++ 核心保持一致 |
 | `lib/{node-parser,web-parser,faststart,types,errors,constants}.ts` | 浏览器端内部解析器、随机读、faststart 重写、公共类型与 `VideoBoxError` |
 | `tests/` | `smoke_test.cpp`、`image_encode_test.cpp`（C++）与 `tests/node/`（原生扩展 + 浏览器 TS 测试及合成 MP4 fixture）；新增解析逻辑时补充针对性用例 |
 

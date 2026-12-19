@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -32,5 +33,19 @@ struct CoverImage {
  * @throws 不抛出异常，错误通过 Status 返回
  */
 Status ExtractCover(const std::filesystem::path& input, CoverImage& cover);
+
+/**
+ * Extracts the embedded cover image from an in-memory MP4/MOV buffer.
+ *
+ * Only reads `udta/meta/ilst/covr`; returns kUnsupportedFormat with message
+ * "no embedded cover in file" when no embedded cover is present.
+ *
+ * @param data  Input bytes
+ * @param size  Input length in bytes
+ * @param cover Filled with cover data on success
+ * @returns Operation status
+ * @throws Never throws; errors are reported through Status
+ */
+Status ExtractCover(const std::uint8_t* data, std::size_t size, CoverImage& cover);
 
 }  // namespace videobox

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <optional>
@@ -30,6 +31,18 @@ inline constexpr int DefaultBoxHeaderSize = 8;
 class Parser {
  public:
   explicit Parser(std::string input);
+  /**
+   * Constructs a parser over an in-memory buffer.
+   *
+   * The buffer contents are copied, so the caller may release `data` right
+   * after construction. The parser is treated as already opened: calling
+   * open() is a no-op that succeeds.
+   *
+   * @param data  Raw MP4/MOV bytes
+   * @param size  Buffer length in bytes
+   * @param label Name used in error messages (defaults to "<memory>")
+   */
+  Parser(const std::uint8_t* data, std::size_t size, std::string label = "<memory>");
 
   /**
    * 打开输入文件并记录文件大小，重复调用无副作用。
@@ -396,6 +409,8 @@ class Parser {
   std::string input_;
   std::vector<BoxHeader> headers_;
   uint64_t file_size_ = 0;
+  bool memory_source_ = false;
+  std::vector<char> memory_;
   std::ifstream file_;
   ParserBlock block_;
   /** 锁存的首个错误，不提供重置 */

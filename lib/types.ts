@@ -1,3 +1,74 @@
+// ------------------------- Public API types -------------------------
+
+/** Frame rate as an exact rational number (matching the C++ core). */
+export interface Rational {
+  numerator: number;
+  denominator: number;
+}
+
+export interface VideoStreamInfo {
+  /** Human-readable codec name, e.g. "H.264", "HEVC", "VP9". */
+  codec: string;
+  width: number;
+  height: number;
+  frameRate: Rational;
+  /** Stream bitrate in bit/s; 0 when unknown. */
+  bitrate: number;
+  durationMs: number;
+}
+
+export interface AudioStreamInfo {
+  /** Human-readable codec name, e.g. "AAC", "ALAC". */
+  codec: string;
+  sampleRate: number;
+  channels: number;
+  /** Stream bitrate in bit/s; 0 when unknown. */
+  bitrate: number;
+  durationMs: number;
+}
+
+/** Container-level metadata extracted without decoding media samples. */
+export interface MediaInfo {
+  /** "mp4" or "mov". */
+  container: string;
+  fileSize: number;
+  durationMs: number;
+  /** Overall bitrate in bit/s; 0 when duration is unknown. */
+  bitrate: number;
+  /** True when the moov box is placed before mdat (faststart layout). */
+  moovBeforeMdat: boolean;
+  videoStreams: VideoStreamInfo[];
+  audioStreams: AudioStreamInfo[];
+  /** Lower-cased metadata tags, e.g. title, artist, encoder. */
+  tags: Record<string, string>;
+}
+
+/** Embedded cover image extracted from `udta/meta/ilst/covr`. */
+export interface CoverInfo {
+  /** MIME type, e.g. "image/jpeg" or "image/png". */
+  mimeType: string;
+  /** Image width in pixels; 0 when not available. */
+  width: number;
+  /** Image height in pixels; 0 when not available. */
+  height: number;
+  /** Raw image bytes. */
+  data: Uint8Array;
+}
+
+export interface FaststartFileOptions {
+  /** Overwrite an existing output file (default false). */
+  overwrite?: boolean;
+}
+
+/** Binary inputs accepted by both entries. */
+export type DataInput = Uint8Array | ArrayBuffer | Blob;
+/** Inputs accepted by the browser entry. */
+export type BrowserInput = DataInput;
+/** Inputs accepted by the Node.js entry (a file path or binary data). */
+export type NodeInput = string | DataInput;
+
+// ------------------------- Internal parser types -------------------------
+
 /** 视频轨道的编码信息 */
 export interface VideoCodecInfo {
   /** sample entry 格式 4cc，如 avc1、hvc1 */
@@ -54,6 +125,7 @@ export interface TkhdInfo {
   inMovie: boolean;
   inPreview: boolean;
 }
+
 export interface StblInfo {
   stsd?: SampleEntryInfo[];
   stts?: SttsEntry[];
@@ -63,9 +135,11 @@ export interface StblInfo {
   co64?: number[];
   stss?: number[];
 }
+
 export interface MinfInfo {
   stbl?: StblInfo;
 }
+
 export interface TrakInfo {
   tkhd?: TkhdInfo;
   edts?: {
@@ -153,6 +227,7 @@ export interface SttsEntry {
   sampleCount: number;
   sampleDelta: number;
 }
+
 export interface StscEntry {
   firstChunk: number;
   samplesPerChunk: number;
@@ -168,6 +243,7 @@ export interface StszInfo {
 export interface MvexInfo {
   trex: TrexInfo[];
 }
+
 export interface TrexInfo {
   trackId: number;
   defaultSampleDescriptionIndex: number;
@@ -203,98 +279,4 @@ export interface MdatInfo {
   dataSize: number;
   /** mdat Box 结束偏移（不含），= start + size */
   end: number;
-}
-
-export interface MP4Box {
-  type: string;
-  size: number;
-  offset: number;
-  headerSize: number;
-  dataOffset: number;
-  endOffset: number;
-  data: Uint8Array;
-  children?: MP4Box[];
-}
-
-export interface Mp4Meta {
-  size: number;
-  brand?: string;
-  movieTimescale?: number;
-  movieDuration?: number;
-  movieDurationSec?: number;
-  tracks: TrackMeta[];
-}
-export interface TrackMeta {
-  type: 'video' | 'audio' | 'other';
-  handlerType: string;
-  timescale: number;
-  duration: number; // 以 timescale 为单位
-  durationSec: number;
-  width?: number; // 像素
-  height?: number;
-}
-
-export interface BoxNode extends BoxHeader {
-  children?: BoxNode[];
-}
-
-export interface ElstEntry {
-  segmentDuration: number;
-  mediaTime: number;
-  mediaRateInteger: number;
-  mediaRateFraction: number;
-}
-
-export interface MdhdInfo {
-  version: number;
-  ctime: number;
-  mtime: number;
-  timescale: number;
-  duration: number;
-  durationSeconds: number;
-  language: string;
-}
-
-export interface HdlrInfo {
-  handlerType: string;
-  name: string;
-}
-
-export interface SampleEntryInfo {
-  format: string;
-  dataReferenceIndex: number;
-  width?: number;
-  height?: number;
-  channelCount?: number;
-  sampleSize?: number;
-  sampleRate?: number;
-  /** 视频编码配置子 box（avcC/hvcC/vpcC/av1C）的原始数据 */
-  codecConfig?: { type: string; data: Uint8Array };
-}
-
-export interface SttsEntry {
-  sampleCount: number;
-  sampleDelta: number;
-}
-export interface StscEntry {
-  firstChunk: number;
-  samplesPerChunk: number;
-  sampleDescriptionIndex: number;
-}
-
-export interface StszInfo {
-  sampleSize: number; // 0 表示变长，需读 entrySizes
-  sampleCount: number;
-  entrySizes?: number[];
-}
-
-export interface MvexInfo {
-  trex: TrexInfo[];
-}
-export interface TrexInfo {
-  trackId: number;
-  defaultSampleDescriptionIndex: number;
-  defaultSampleDuration: number;
-  defaultSampleSize: number;
-  defaultSampleFlags: number;
 }

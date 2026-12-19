@@ -1,6 +1,7 @@
 #include "videobox/faststart.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -244,6 +245,73 @@ Status ApplyFaststart(const std::filesystem::path& input, const std::filesystem:
     return Status::Error(ErrorCode::kIoError, "failed to write output file: " + output.string());
   }
 
+  return Status::Ok();
+}
+
+Status ApplyFaststart(const std::uint8_t* data, std::size_t size,
+                      std::vector<std::uint8_t>& output) {
+  if (data == nullptr && size != 0) {
+    return Status::Error(ErrorCode::kInvalidArgument, "input buffer is null");
+  }
+  Parser parser(data, size);
+  const Status open_status = parser.open();
+  if (!open_status.ok()) {
+    return open_status;
+  }
+
+  std::vector<BoxHeader> boxes;
+  // Lenient scan: tolerate trailing non-box data, matching probe/cover.
+  const Status boxes_status = parser.parse_box_headers(boxes);
+  if (!boxes_status.ok() || boxes.empty()) {
+    return Status::Error(ErrorCode::kParseError, "failed to parse MP4 top-level boxes");
+  }
+
+  const BoxHeader* moov = nullptr;
+  const BoxHeader* mdat = nullptr;
+  for (const auto& box : boxes) {
+    if (box.type == "moov" && moov == nullptr) {
+      moov = &box;
+    } else if (box.type == "mdat" && mdat == nullptr) {
+      mdat = &box;
+    }
+  }
+  if (moov == nullptr || mdat == nullptr) {
+    return Status::Error(ErrorCode::kUnsupportedFormat,
+                         "unsupported MP4/MOV file (missing moov or mdat)");
+  }
+  const std::uint64_t moov_size = moov->header_size + moov->data_size;
+  if (moov_size < 8 || moov_size > kMaxMoovSize) {
+    return Status::Error(ErrorCode::kParseError, "invalid moov box size");
+  }
+
+  const std::uint64_t file_size = static_cast<std::uint64_t>(size);
+  if (moov->offset < mdat->offset) {
+    output.assign(data, data + size);
+    return Status::Ok();
+  }
+
+  std::vector<char> moov_data;
+  const Status read_status = parser.read_range(moov->offset, moov_size, moov_data);
+  if (!read_status.ok()) {
+    return read_status;
+  }
+
+  BoxHeader moov_box = *moov;
+  if (!RewriteChunkOffsets(parser, moov_data, moov->offset, moov_box, mdat->offset, moov->offset,
+                           moov_size)) {
+    return Status::Error(ErrorCode::kUnsupportedFormat,
+                         "failed to rewrite chunk offset table "
+                         "(invalid structure or offset exceeds 32-bit range)");
+  }
+
+  const std::uint64_t moov_end = moov->offset + moov_size;
+  output.clear();
+  output.reserve(size);
+  output.insert(output.end(), data, data + mdat->offset);
+  output.insert(output.end(), reinterpret_cast<const std::uint8_t*>(moov_data.data()),
+                reinterpret_cast<const std::uint8_t*>(moov_data.data()) + moov_data.size());
+  output.insert(output.end(), data + mdat->offset, data + moov->offset);
+  output.insert(output.end(), data + moov_end, data + file_size);
   return Status::Ok();
 }
 

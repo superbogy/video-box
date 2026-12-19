@@ -1,5 +1,6 @@
 import { BoxHeader } from "./types";
 import { CONTAINER_BOXES } from "./constants";
+import { VideoBoxError } from "./errors";
 import { NodeParser } from "./node-parser";
 
 const MAX_MOOV_SIZE = 512 * 1024 * 1024;
@@ -26,24 +27,23 @@ export interface RandomWriter {
  *
  * @param parser 解析器，同时提供随机读取能力，由调用方负责关闭
  * @param writer 顺序写入器，由调用方负责关闭
- * @throws 缺少 ftyp/moov/mdat、Box 结构异常或 stco 偏移超出 32 位范围
+ * @throws VideoBoxError 缺少 moov/mdat、Box 结构异常或 stco 偏移超出 32 位范围
  */
 export const faststart = async (
   parser: NodeParser,
   writer: RandomWriter,
 ): Promise<void> => {
-  if (!(await parser.getFtyp())) {
-    throw new Error("ftyp box not found");
-  }
-
   const boxes = await parser.getBoxHeaders();
   const moovBox = boxes.find((box) => box.type === "moov");
   const mdatBox = boxes.find((box) => box.type === "mdat");
   if (!moovBox || !mdatBox) {
-    throw new Error("not a supported MP4/MOV file: moov or mdat not found");
+    throw new VideoBoxError(
+      "UNSUPPORTED_FORMAT",
+      "unsupported MP4/MOV file (missing moov or mdat)",
+    );
   }
   if (moovBox.size < 8 || moovBox.size > MAX_MOOV_SIZE) {
-    throw new Error(`abnormal moov size: ${moovBox.size}`);
+    throw new VideoBoxError("PARSE_ERROR", `invalid moov box size: ${moovBox.size}`);
   }
 
   // 已经是 faststart 布局（moov 在 mdat 之前），原样复制
@@ -140,7 +140,7 @@ function rewriteStco(
 ): void {
   const count = moov.getUint32(box.dataStart + 4 - base);
   if (box.dataSize < 8 + count * 4) {
-    throw new Error(`invalid stco box at ${box.start}`);
+    throw new VideoBoxError("UNSUPPORTED_FORMAT", `invalid stco box at ${box.start}`);
   }
   const entriesStart = box.dataStart + 8 - base;
   for (let i = 0; i < count; i++) {
@@ -151,7 +151,10 @@ function rewriteStco(
     }
     const shifted = offset + shift;
     if (shifted > 0xffffffff) {
-      throw new Error("chunk offset exceeds 32-bit range, co64 required");
+      throw new VideoBoxError(
+        "UNSUPPORTED_FORMAT",
+        "chunk offset exceeds 32-bit range, co64 required",
+      );
     }
     moov.setUint32(pos, shifted);
   }
@@ -167,7 +170,7 @@ function rewriteCo64(
 ): void {
   const count = moov.getUint32(box.dataStart + 4 - base);
   if (box.dataSize < 8 + count * 8) {
-    throw new Error(`invalid co64 box at ${box.start}`);
+    throw new VideoBoxError("UNSUPPORTED_FORMAT", `invalid co64 box at ${box.start}`);
   }
   const entriesStart = box.dataStart + 8 - base;
   const start = BigInt(shiftStart);

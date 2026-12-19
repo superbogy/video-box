@@ -117,15 +117,7 @@ bool ExtractFromUdta(Parser& parser, BoxHeader& udta, CoverImage& cover) {
   return false;
 }
 
-}  // namespace
-
-Status ExtractCover(const std::filesystem::path& input, CoverImage& cover) {
-  Parser parser(input.string());
-  const Status open_status = parser.open();
-  if (!open_status.ok()) {
-    return open_status;
-  }
-
+Status ExtractCoverWithParser(Parser& parser, CoverImage& cover) {
   std::vector<BoxHeader> boxes;
   // 宽松扫描：容忍尾部非盒子数据（与 probe 一致）；boxes 为空说明首个盒头不可用，防过度宽松
   const Status boxes_status = parser.parse_box_headers(boxes);
@@ -166,6 +158,29 @@ Status ExtractCover(const std::filesystem::path& input, CoverImage& cover) {
   }
 
   return Status::Error(ErrorCode::kUnsupportedFormat, "no embedded cover in file");
+}
+
+}  // namespace
+
+Status ExtractCover(const std::filesystem::path& input, CoverImage& cover) {
+  Parser parser(input.string());
+  const Status open_status = parser.open();
+  if (!open_status.ok()) {
+    return open_status;
+  }
+  return ExtractCoverWithParser(parser, cover);
+}
+
+Status ExtractCover(const std::uint8_t* data, std::size_t size, CoverImage& cover) {
+  if (data == nullptr && size != 0) {
+    return Status::Error(ErrorCode::kInvalidArgument, "input buffer is null");
+  }
+  Parser parser(data, size);
+  const Status open_status = parser.open();
+  if (!open_status.ok()) {
+    return open_status;
+  }
+  return ExtractCoverWithParser(parser, cover);
 }
 
 }  // namespace videobox

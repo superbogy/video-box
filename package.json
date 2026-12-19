@@ -1,15 +1,46 @@
 {
   "name": "video-box",
   "version": "1.0.0",
-  "description": "一个零第三方依赖的 C++20 命令行工具，用于读取 MP4/MOV 容器信息、提取内嵌封面，以及将 `moov` 前置（faststart），让视频支持边下边播。",
-  "main": "index.js",
+  "description": "MP4/MOV container toolkit: probe metadata and tags, detect and apply faststart, and extract embedded covers. Ships a Node.js N-API native addon (C++ core) and a pure TypeScript browser build.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "type": "commonjs",
-  "directories": {
-    "lib": "lib",
-    "test": "tests"
+  "exports": {
+    ".": {
+      "browser": {
+        "types": "./dist/browser.d.ts",
+        "default": "./dist/browser.js"
+      },
+      "node": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "default": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "include",
+    "src",
+    "tests",
+    "CMakeLists.txt",
+    "vcpkg.json",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
   },
   "scripts": {
-    "test": "test"
+    "build": "npm run build:ts && npm run build:native",
+    "build:ts": "tsc -p tsconfig.json",
+    "build:native": "cmake -S . -B build -DVIDEOBOX_BUILD_NODE_ADDON=ON && cmake --build build -j",
+    "test": "npm run build && npm run test:cpp && npm run test:js",
+    "test:cpp": "ctest --test-dir build --output-on-failure",
+    "test:js": "node --test tests/node/native.test.cjs tests/node/browser.test.cjs"
   },
   "repository": {
     "type": "git",
@@ -17,9 +48,12 @@
   },
   "keywords": [
     "mp4",
+    "mov",
     "faststart",
     "moov",
-    "metadata"
+    "metadata",
+    "cover",
+    "napi"
   ],
   "author": "tommy",
   "license": "MIT",
@@ -29,7 +63,6 @@
   "homepage": "https://github.com/superbogy/video-box#readme",
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "ts-node": "^10.9.2",
     "typescript": "~5.9.0"
   }
 }

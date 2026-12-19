@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <vector>
 
 #include "videobox/status.h"
 
@@ -28,5 +31,19 @@ struct FaststartOptions {
 Status ApplyFaststart(const std::filesystem::path& input,
                       const std::filesystem::path& output,
                       const FaststartOptions& options = {});
+
+/**
+ * Rewrites an in-memory MP4/MOV buffer with `moov` placed before `mdat`.
+ *
+ * When `moov` already precedes `mdat`, the input is copied unchanged.
+ *
+ * @param data   Input bytes
+ * @param size   Input length in bytes
+ * @param output Filled with the faststart buffer on success
+ * @returns Operation status
+ * @throws Never throws; errors are reported through Status
+ */
+Status ApplyFaststart(const std::uint8_t* data, std::size_t size,
+                      std::vector<std::uint8_t>& output);
 
 }  // namespace videobox

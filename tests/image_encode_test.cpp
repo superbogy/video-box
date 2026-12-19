@@ -8,8 +8,8 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
 
-#include "image_encode.h"
-#include "video/frame.h"
+#include "videobox/image_encode.h"
+#include "videobox/video/frame.h"
 
 namespace {
 

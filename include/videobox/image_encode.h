@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "video/frame.h"
+#include "videobox/video/frame.h"
 #include "videobox/image.h"
 #include "videobox/status.h"
 

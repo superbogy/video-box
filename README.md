@@ -1,57 +1,88 @@
 # VideoBox
 
-A C++20 command-line tool that only handles ISO BMFF (MP4/MOV) container-layer parsing: it reads container information (`probe`), reads the file's embedded cover (`cover`, `udta/meta/ilst/covr`), and moves `moov` to the front (`faststart`) so the video can be played while downloading. The build depends on vcpkg and `stb` (`stb` is used only for PNG/JPEG image encoding, not video decoding).
+An MP4/MOV (ISO BMFF) container toolkit available as both a Node.js/TypeScript npm package and a C++20 CLI. It only parses the container layer: it reads metadata (`probe`), detects and applies faststart (`isFaststart` / `faststart`), and extracts the file's embedded cover (`udta/meta/ilst/covr`). It does no video decoding or frame extraction, provides no first-frame cover fallback, and contains no H.264/HEVC/AV1 decoders.
 
-It does no video decoding or frame extraction, provides no first-frame cover fallback, and contains no H.264/HEVC/AV1 or other video decoders.
+## npm package
 
-## Features
+The npm package exposes the same API in two environments through conditional exports:
 
-| Command | Description |
-| --- | --- |
-| `probe` | Reads container, duration, bitrate, audio/video streams, frame rate, tags, and `moov`-before-`mdat` status |
-| `cover` | Extracts the file's embedded cover image (`udta/meta/ilst/covr`), supporting JPEG/PNG/BMP/GIF; reports an error and produces no output file when there is no embedded cover |
-| `faststart` | Moves `moov` before `mdat` and rewrites chunk offsets in `stco/co64` |
+- **Node.js**: delegates to a native N-API addon built from the C++ core (`dist/videobox.node`, no npm runtime dependencies).
+- **Browser**: pure TypeScript implementation (`dist/browser.js`), no Node.js built-ins. Bundlers pick it automatically via the `browser` export condition.
 
-The project does not depend on FFmpeg or any video decoder; it only parses the container layer, does no video decoding or frame extraction, and provides no first-frame cover fallback.
+### Build
 
-`cover` reads only the container's embedded cover: when the file has no embedded cover it returns `kUnsupportedFormat` (message `no embedded cover in file`), and the CLI prints the error and exits with code 1; there is no first-frame decoding fallback and no `--no-fallback` or similar switch.
+Requirements: Node.js >= 18, CMake >= 3.20, a C++20 compiler, and vcpkg (`VCPKG_ROOT` or `~/.local/share/vcpkg`) for the core build.
 
-## Build
+```bash
+npm run build        # tsc + CMake (core, CLI, tests, and dist/videobox.node)
+npm test             # build, C++ CTest suite, and Node/browser JS tests
+```
 
-Requirements:
+The Node addon is built with the existing CMake setup (no node-gyp): Node headers are auto-detected from the `node` executable, or pass `-DVIDEOBOX_NODE_INCLUDE_DIR=<dir>` to override. Skip it with `-DVIDEOBOX_BUILD_NODE_ADDON=OFF`.
 
-- CMake >= 3.20
-- A compiler supporting C++20 (AppleClang on macOS)
-- vcpkg: `VCPKG_ROOT` points to the vcpkg installation directory, or use the default `~/.local/share/vcpkg` (`CMakeLists.txt` auto-detects the vcpkg toolchain before `project()`, so `CMAKE_TOOLCHAIN_FILE` does not need to be set manually)
-- Third-party dependency `stb` (`vcpkg.json` declares only `stb`; `CMakeLists.txt` uses `find_package(Stb REQUIRED)`): used only for PNG/JPEG image encoding, not video decoding
+### Usage
+
+```ts
+import { probe, isFaststart, cover, faststart, faststartFile } from "video-box";
+
+// Node accepts a file path, Buffer/Uint8Array, ArrayBuffer or Blob
+const info = await probe("input.mp4");
+// Browser accepts Uint8Array, ArrayBuffer or Blob
+// const info = await probe(fileInput.files[0]);
+
+console.log(info.container);        // "mp4" | "mov"
+console.log(info.durationMs);       // 2000
+console.log(info.bitrate);          // bps
+console.log(info.fileSize);
+console.log(info.moovBeforeMdat);   // faststart layout flag
+console.log(info.videoStreams);     // [{ codec, width, height, frameRate: { numerator, denominator }, ... }]
+console.log(info.audioStreams);     // [{ codec, sampleRate, channels, ... }]
+console.log(info.tags);             // { title, artist, encoder, ... }
+
+// Faststart detection
+if (!(await isFaststart("input.mp4"))) {
+  // Node: rewrite into a new file (set overwrite: true to replace an existing output)
+  await faststartFile("input.mp4", "output.mp4");
+
+  // Data in / data out (Node returns Buffer, browser returns Uint8Array or Blob for Blob input)
+  // const outputBytes = await faststart(inputBytes);
+}
+
+// Embedded cover (JPEG/PNG/BMP/GIF); returns null when absent
+const image = await cover("input.mp4");
+if (image) {
+  console.log(image.mimeType, image.data);
+}
+```
+
+### API
+
+| Function | Inputs | Returns | Notes |
+| --- | --- | --- | --- |
+| `probe(input)` | Node: path / `Uint8Array` / `ArrayBuffer` / `Blob`; browser: `Uint8Array` / `ArrayBuffer` / `Blob` | `Promise<MediaInfo>` | Container, size, duration, bitrate, `moovBeforeMdat`, streams, tags |
+| `isFaststart(input)` | same as `probe` | `Promise<boolean>` | True when `moov` precedes `mdat` |
+| `cover(input)` | same as `probe` | `Promise<CoverInfo \| null>` | Returns `null` when no embedded cover exists |
+| `faststart(input)` | binary data only | `Promise<Buffer>` (Node) / `Promise<Uint8Array \| Blob>` (browser) | Returns rewritten bytes; copies unchanged if already faststart |
+| `faststartFile(inputPath, outputPath, options?)` | Node only | `Promise<void>` | Writes a faststart copy; `options.overwrite` defaults to `false` |
+
+All functions reject with `VideoBoxError` whose `code` is one of `INVALID_ARGUMENT`, `IO_ERROR`, `UNSUPPORTED_FORMAT`, `PARSE_ERROR`, `NOT_IMPLEMENTED`.
+
+## C++ CLI
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-```
 
-Artifacts:
-
-- `build/videobox`: command-line tool
-- `build/libvideobox_core.a`: core static library
-
-> The version header `videobox/version.h` is generated by CMake under `build/generated/videobox/`; do not create it manually.
-
-## Usage
-
-```bash
-# Show metadata
 ./build/videobox probe input.mp4
-
-# Extract embedded cover
 ./build/videobox cover input.mp4 --out cover.jpg
-
-# Move moov to the front (creates a new file; does not modify the original)
 ./build/videobox faststart input.mp4 output.mp4
-
 ./build/videobox --help
 ./build/videobox --version
 ```
+
+- `probe`: container, duration, bitrate, audio/video streams, frame rate, tags, and `moov`-before-`mdat` status
+- `cover`: extracts the embedded cover; reports an error and produces no output file when none exists
+- `faststart`: moves `moov` before `mdat` and rewrites chunk offsets in `stco/co64`
 
 Sample `probe` output (illustrative):
 
@@ -69,21 +100,17 @@ Tag encoder: Lavf61.7.100
 ## Tests
 
 ```bash
-ctest --test-dir build --output-on-failure
+ctest --test-dir build --output-on-failure   # C++ smoke + image encode tests
+npm run test:js                              # Node native + browser TS tests
 ```
 
-Two tests are currently registered: `videobox_smoke_test` (`tests/smoke_test.cpp`) and `videobox_image_encode_test` (`tests/image_encode_test.cpp`).
-
-For `faststart`, end-to-end verification with a real sample is recommended:
+For `faststart`, end-to-end verification with a real sample is recommended (development only, not a runtime/build dependency):
 
 ```bash
-# Decoding after faststart should report no errors, and the video frames should match the original file
 ffmpeg -v error -i output.mp4 -f null -
 ffmpeg -v error -i input.mp4  -map 0:v -f md5 -
 ffmpeg -v error -i output.mp4 -map 0:v -f md5 -
 ```
-
-The `ffmpeg` commands above are only for generating samples and manual comparison during development; they are not runtime or build dependencies.
 
 ## Project Structure
 
@@ -92,52 +119,56 @@ The `ffmpeg` commands above are only for generating samples and manual compariso
 ├── CMakeLists.txt
 ├── cmake/version.h.in          # Version header template
 ├── vcpkg.json                  # vcpkg dependency manifest (stb only)
-├── include/videobox/           # Public headers (installed)
-│   ├── box.h
-│   ├── cover.h
-│   ├── faststart.h
-│   ├── image.h
-│   ├── media_info.h
-│   ├── parser.h
-│   ├── probe.h
-│   └── status.h
+├── package.json                # npm package with node/browser conditional exports
+├── tsconfig.json
+├── lib/                        # TypeScript sources
+│   ├── node.ts                 # Node entry (N-API addon wrapper)
+│   ├── browser.ts              # Browser entry (pure TS)
+│   ├── browser-probe.ts        # Browser probe/cover/faststart detection
+│   ├── errors.ts               # VideoBoxError
+│   ├── types.ts                # Public + internal types
+│   ├── node-parser.ts          # Internal ISO BMFF parser (TS)
+│   ├── web-parser.ts           # Blob/Uint8Array random-access readers
+│   ├── faststart.ts            # TS faststart rewriter
+│   └── constants.ts
+├── include/videobox/           # C++ headers (installed)
+│   ├── image_encode.h          # Internal YUV image encoder API
+│   ├── mp4.h                   # Internal ISO BMFF helpers
+│   └── video/frame.h           # Internal YuvFrame struct
 ├── src/
-│   ├── cli/main.cpp            # CLI entry point and argument parsing
-│   └── core/
-│       ├── cover.cpp           # Embedded cover extraction
-│       ├── faststart.cpp       # moov faststart
-│       ├── image_encode.h      # YUV→PNG/JPEG encoding (internal utility)
+│   ├── node/addon.cpp          # N-API C++ binding
+│   ├── cli/main.cpp            # CLI entry point
+│   └── core/                   # C++ container core (probe/cover/faststart/parser)
+│       ├── cover.cpp
+│       ├── faststart.cpp
 │       ├── image_encode.cpp
-│       ├── mp4.h               # Internal ISO BMFF box parsing utilities (not exposed)
-│       ├── parser.cpp          # Box and track structure parsing
-│       ├── probe.cpp           # Container metadata probing
-│       └── video/
-│           └── frame.h         # YuvFrame data structure (no decoder)
+│       ├── parser.cpp
+│       └── probe.cpp
 └── tests/
-    ├── CMakeLists.txt
     ├── smoke_test.cpp
-    └── image_encode_test.cpp
+    ├── image_encode_test.cpp
+    └── node/                   # Node native + browser tests and fixtures
 ```
 
-## Error Handling
+## C++ Error Handling
 
-Library interfaces do not throw; results are returned uniformly via `videobox::Status`:
+The C++ core does not throw; results are returned via `videobox::Status`:
 
 | Error code | Meaning |
 | --- | --- |
 | `kOk` | Success |
-| `kInvalidArgument` | Invalid argument (e.g. input and output share the same path, or output already exists and overwriting is not allowed) |
+| `kInvalidArgument` | Invalid argument (e.g. output already exists and overwrite is off, or same input/output path) |
 | `kIoError` | File open/read/write failure |
-| `kUnsupportedFormat` | Unsupported container, or the file has no embedded cover |
+| `kUnsupportedFormat` | Unsupported container, or no embedded cover |
 | `kParseError` | Box structure parsing failure |
 | `kNotImplemented` | Feature not yet implemented |
 
 ## Known Limitations
 
-- Only ISO BMFF containers (MP4/MOV) are supported; MKV/WebM and AVI are not yet implemented
-- Cover support only reads the container's embedded cover (`udta/meta/ilst/covr`), with no first-frame decoding fallback; when the file has no embedded cover it returns `kUnsupportedFormat` and the CLI exits with code 1
-- The `co64` (64-bit offset) rewriting logic of `faststart` is implemented, but has not yet been tested with samples larger than 4GB
-- For files that are not MP4 at all, `probe` currently returns `kParseError` rather than `kUnsupportedFormat`
+- Only ISO BMFF containers (MP4/MOV) are supported; MKV/WebM and AVI are not implemented
+- Cover support only reads `udta/meta/ilst/covr`; no first-frame decoding fallback
+- `faststart` `co64` rewriting is implemented but untested with >4GB samples
+- Truncated files whose `mdat` extends past EOF are rejected (`UNSUPPORTED_FORMAT`/`PARSE_ERROR`)
 
 ## License
 

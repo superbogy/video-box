@@ -145,7 +145,7 @@ inline bool ReadStreamBox(std::ifstream& file, std::uint64_t offset, std::uint64
   return true;
 }
 
-// 顺序列出文件的全部顶层盒子。
+// 顺序列出文件的全部顶层盒子；容忍尾部非盒子数据，仅在首个盒子畸形时失败。
 inline bool ListTopLevelBoxes(std::ifstream& file, std::uint64_t file_size,
                               std::vector<StreamBox>& boxes) {
   boxes.clear();
@@ -153,7 +153,52 @@ inline bool ListTopLevelBoxes(std::ifstream& file, std::uint64_t file_size,
   while (offset < file_size) {
     StreamBox box;
     if (!ReadStreamBox(file, offset, file_size, box) || box.size == 0) {
+      return !boxes.empty();
+    }
+    boxes.push_back(box);
+    offset += box.size;
+  }
+  return true;
+}
+
+// 从内存缓冲区读取 offset 处的盒子头。
+inline bool ReadMemoryBox(const std::uint8_t* data, std::uint64_t file_size, std::uint64_t offset,
+                          StreamBox& box) {
+  if (data == nullptr || offset > file_size || file_size - offset < 8) {
+    return false;
+  }
+  const std::uint8_t* p = data + offset;
+  std::uint64_t size = ReadU32(p);
+  const std::uint32_t type = ReadU32(p + 4);
+  std::uint64_t header_size = 8;
+  if (size == 1) {
+    if (file_size - offset < 16) {
       return false;
+    }
+    size = ReadU64(p + 8);
+    header_size = 16;
+  } else if (size == 0) {
+    size = file_size - offset;
+  }
+  if (size < header_size || size > file_size - offset) {
+    return false;
+  }
+  box.type = type;
+  box.offset = offset;
+  box.header_size = header_size;
+  box.size = size;
+  return true;
+}
+
+// 顺序列出内存缓冲区的全部顶层盒子；容忍尾部非盒子数据，仅在首个盒子畸形时失败。
+inline bool ListTopLevelBoxes(const std::uint8_t* data, std::uint64_t file_size,
+                              std::vector<StreamBox>& boxes) {
+  boxes.clear();
+  std::uint64_t offset = 0;
+  while (offset < file_size) {
+    StreamBox box;
+    if (!ReadMemoryBox(data, file_size, offset, box) || box.size == 0) {
+      return !boxes.empty();
     }
     boxes.push_back(box);
     offset += box.size;

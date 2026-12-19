@@ -120,7 +120,6 @@ export class NodeParser {
       return;
     }
     const size = Math.min(length, this.fileSize - offset);
-    console.log('prefetch', size);
 
     const buf = new Uint8Array(size);
     const { bytesRead } = await this.reader.read(buf, 0, size, offset);
@@ -267,7 +266,22 @@ export class NodeParser {
     const boxHeaders: BoxHeader[] = [];
     let pos = start;
     while (pos + 8 <= end) {
-      const header = await this.readBoxHeader(pos);
+      let header: BoxHeader;
+      try {
+        header = await this.readBoxHeader(pos);
+      } catch (err) {
+        // Match the C++ core: keep the valid prefix and stop on trailing junk.
+        if (boxHeaders.length === 0) {
+          throw err;
+        }
+        break;
+      }
+      if (header.size <= 0 || pos + header.size > end) {
+        if (boxHeaders.length === 0) {
+          throw new Error(`Box "${header.type}" exceeds parent range`);
+        }
+        break;
+      }
       boxHeaders.push(header);
       pos += Number(header.size);
     }
@@ -795,7 +809,12 @@ export class NodeParser {
 
       // 解析编解码配置子 box
       if (childStart < entryDataEnd) {
-        const children = this.parseBoxHeadersSync(childStart, entryDataEnd);
+        let children: BoxHeader[] = [];
+        try {
+          children = this.parseBoxHeadersSync(childStart, entryDataEnd);
+        } catch {
+          children = [];
+        }
         for (const c of children) {
           if (CODEC_CONFIG_BOXES.has(c.type)) {
             info.codecConfig = {
@@ -847,7 +866,7 @@ export class NodeParser {
       tkhdInfo.duration = this.readUint32(pos);
       pos += 4;
     }
-    pos += 4; // reserved
+    pos += 8; // reserved
     const layer = this.readInt16(pos);
     pos += 2;
     const alternateGroup = this.readInt16(pos);

@@ -2,11 +2,10 @@
 #include "videobox/box.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
-#include <locale>
-#include <codecvt>
 #include <string>
 
 #include <optional>
@@ -52,6 +51,14 @@ uint64_t ReadBigEndianU64(const char* bytes) {
 
 Parser::Parser(std::string input) : input_(std::move(input)) {}
 
+Parser::Parser(const uint8_t* data, std::size_t size, std::string label)
+    : input_(std::move(label)), memory_source_(true) {
+  if (data != nullptr && size != 0) {
+    const char* bytes = reinterpret_cast<const char*>(data);
+    memory_.assign(bytes, bytes + size);
+  }
+}
+
 void Parser::SetError(ErrorCode code, const std::string& message) {
   if (error_.ok()) {
     error_ = Status::Error(code, message);
@@ -68,6 +75,10 @@ std::string Parser::RangeErrorMessage(uint64_t offset, std::size_t len) const {
 Status Parser::open() {
   if (!error_.ok()) {
     return error_;
+  }
+  if (memory_source_) {
+    file_size_ = memory_.size();
+    return Status::Ok();
   }
   if (file_.is_open()) {
     return Status::Ok();
@@ -91,12 +102,23 @@ Status Parser::open() {
 }
 
 void Parser::close() {
-  file_.close();
+  if (!memory_source_) {
+    file_.close();
+  }
 }
 
 std::vector<char> Parser::read_at(uint64_t offset, std::size_t len) {
   if (!error_.ok()) {
     return {};
+  }
+  if (memory_source_) {
+    if (offset >= file_size_) {
+      return {};
+    }
+    const uint64_t available = file_size_ - offset;
+    const std::size_t read_len = static_cast<std::size_t>(std::min<uint64_t>(len, available));
+    return std::vector<char>(memory_.begin() + static_cast<std::ptrdiff_t>(offset),
+                             memory_.begin() + static_cast<std::ptrdiff_t>(offset + read_len));
   }
   if (!file_.is_open()) {
     SetError(ErrorCode::kIoError, "file is not open: " + input_);
@@ -1353,7 +1375,7 @@ Status Parser::read_range(uint64_t offset, uint64_t length, std::vector<char>& o
   if (!error_.ok()) {
     return error_;
   }
-  if (!file_.is_open()) {
+  if (!memory_source_ && !file_.is_open()) {
     SetError(ErrorCode::kIoError, "file is not open: " + input_);
     return error_;
   }
@@ -1366,13 +1388,18 @@ Status Parser::read_range(uint64_t offset, uint64_t length, std::vector<char>& o
   }
   std::vector<char> bytes(static_cast<std::size_t>(length));
   if (length > 0) {
-    file_.clear();
-    file_.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
-    if (!file_.read(bytes.data(), static_cast<std::streamsize>(length))) {
-      SetError(ErrorCode::kIoError,
-               "failed to read file: file " + input_ + " offset " +
-                   std::to_string(offset) + " length " + std::to_string(length));
-      return error_;
+    if (memory_source_) {
+      bytes.assign(memory_.begin() + static_cast<std::ptrdiff_t>(offset),
+                   memory_.begin() + static_cast<std::ptrdiff_t>(offset + length));
+    } else {
+      file_.clear();
+      file_.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+      if (!file_.read(bytes.data(), static_cast<std::streamsize>(length))) {
+        SetError(ErrorCode::kIoError,
+                 "failed to read file: file " + input_ + " offset " +
+                     std::to_string(offset) + " length " + std::to_string(length));
+        return error_;
+      }
     }
   }
   out = std::move(bytes);

@@ -1,4 +1,4 @@
-#include "image_encode.h"
+#include "videobox/image_encode.h"
 
 #include <climits>
 #include <cmath>

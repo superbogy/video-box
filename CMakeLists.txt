@@ -27,6 +27,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(VIDEOBOX_BUILD_TESTS "构建单元测试" ON)
+option(VIDEOBOX_BUILD_NODE_ADDON "构建 Node.js N-API 原生扩展" ON)
 option(VIDEOBOX_WARNINGS_AS_ERRORS "将编译警告视为错误" OFF)
 
 # 版本头文件由 CMake 生成，避免版本号重复维护
@@ -51,7 +52,6 @@ target_include_directories(videobox_core
   PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_BINARY_DIR}/generated)
-target_include_directories(videobox_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/core)
 target_include_directories(videobox_core SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 
 # ---------------- 命令行工具 ----------------
@@ -72,6 +72,45 @@ else()
 endif()
 target_compile_options(videobox_core PRIVATE ${VIDEOBOX_WARNING_FLAGS})
 target_compile_options(videobox PRIVATE ${VIDEOBOX_WARNING_FLAGS})
+
+# ---------------- Node.js N-API 原生扩展 ----------------
+if(VIDEOBOX_BUILD_NODE_ADDON)
+  find_program(NODE_EXECUTABLE NAMES node nodejs)
+  if(NOT NODE_EXECUTABLE)
+    message(FATAL_ERROR "node executable not found; pass -DVIDEOBOX_BUILD_NODE_ADDON=OFF to skip")
+  endif()
+  if(NOT DEFINED VIDEOBOX_NODE_INCLUDE_DIR OR VIDEOBOX_NODE_INCLUDE_DIR STREQUAL "")
+    execute_process(
+      COMMAND ${NODE_EXECUTABLE} -p
+              "require('path').resolve(process.execPath, '..', '..', 'include', 'node')"
+      OUTPUT_VARIABLE VIDEOBOX_NODE_INCLUDE_DIR
+      OUTPUT_STRIP_TRAILING_WHITESPACE)
+  endif()
+  if(NOT EXISTS "${VIDEOBOX_NODE_INCLUDE_DIR}/node_api.h")
+    message(FATAL_ERROR
+      "node_api.h not found in '${VIDEOBOX_NODE_INCLUDE_DIR}'; set -DVIDEOBOX_NODE_INCLUDE_DIR=<dir>")
+  endif()
+
+  add_library(videobox_node MODULE
+    src/node/addon.cpp
+    src/core/cover.cpp
+    src/core/faststart.cpp
+    src/core/parser.cpp
+    src/core/probe.cpp)
+  target_include_directories(videobox_node PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${VIDEOBOX_NODE_INCLUDE_DIR})
+  target_compile_options(videobox_node PRIVATE ${VIDEOBOX_WARNING_FLAGS})
+  set_target_properties(videobox_node PROPERTIES
+    OUTPUT_NAME "videobox"
+    PREFIX ""
+    SUFFIX ".node"
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/dist
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/dist)
+  if(APPLE)
+    target_link_options(videobox_node PRIVATE -Wl,-undefined,dynamic_lookup)
+  endif()
+endif()
 
 # ---------------- 安装规则 ----------------
 include(GNUInstallDirs)
